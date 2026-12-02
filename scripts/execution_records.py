@@ -56,15 +56,21 @@ def check_sources(manifest):
 
 
 def ensure_distinct_lifecycle_paths(ledger_path, manifest, *other_paths):
-    """Protect immutable inputs and the event journal from lifecycle-ledger writes."""
+    """Protect immutable inputs, their lock files, and the event journal."""
     ledger = Path(ledger_path).resolve()
-    protected = {Path(path).resolve() for path in other_paths if path}
+    ledger_paths = {ledger, ledger.with_name(ledger.name + ".lock")}
+    protected = set()
+    for value in other_paths:
+        if value:
+            path = Path(value).resolve()
+            protected.update((path, path.with_name(path.name + ".lock")))
     for key in ("source", "original_source"):
         source = manifest.get(key)
         if source and source.get("path"):
-            protected.add(Path(source["path"]).resolve())
-    require(ledger not in protected,
-            "Lifecycle ledger path must be distinct from manifest, source, assessment, and event journal")
+            path = Path(source["path"]).resolve()
+            protected.update((path, path.with_name(path.name + ".lock")))
+    require(ledger_paths.isdisjoint(protected),
+            "Lifecycle ledger and lock paths must be distinct from manifest, source, assessment, and event journal paths")
 
 
 def manifest_fingerprint(manifest):
