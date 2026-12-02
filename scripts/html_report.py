@@ -57,6 +57,17 @@ def render_html(data, evidence_root=None):
                 '<p class="note">通过率 = PASS / (PASS + FAIL)；用例已有结论比例 = (PASS + FAIL) / 全部纳入用例；步骤比例使用全部纳入步骤为分母。'
                 '未测、阻塞、移交仍在总量中；没有 FAIL 不等于充分执行或具备发布条件。统计依据已记录的最新 attempt，报告生成不重放业务。</p>',
                 '<p>实际已判定步骤层级：' + h(json.dumps(stats.get('executed_methods', {}), ensure_ascii=False)) + '</p>']
+    if stats.get('execution_states'):
+        sections.append('<h3>执行过程状态（独立于业务结论）</h3>'
+                        + table(('执行过程状态', '步骤数'), sorted(stats['execution_states'].items())))
+    lifecycle = data.get('execution_lifecycle')
+    if lifecycle:
+        sections.append('<details><summary>执行生命周期台账与恢复对账</summary>'
+                        + table(('用例', '步骤', 'attempt', '执行过程状态', '计划摘要'),
+                                [(item['case_id'], item['step'], item['attempt'], item['state'], item.get('plan_digest', ''))
+                                 for item in lifecycle.get('states', [])])
+                        + '<pre>' + h(json.dumps(lifecycle.get('reconciliation', {}), ensure_ascii=False, indent=2))
+                        + '</pre></details>')
     if data.get('excluded_case_ids'):
         sections.append('<p>未纳入本轮：' + h(', '.join(data['excluded_case_ids'])) + '</p>')
     if data.get('workbook_delivery') == 'pending':
@@ -96,9 +107,9 @@ def render_html(data, evidence_root=None):
                         + h(case['status'].lower().replace(' ', '-')) + '">' + h(case['status'])
                         + '</span><strong>' + h(title) + '</strong><span class="attempt">attempt ' + h(case['attempt']) + '</span></summary>')
         sections.append('<p>前提：' + h('；'.join(case['preconditions']) or '未声明') + '</p>')
-        sections.append(table(('步骤', '动作', '原预期', '状态', '实际层', '实际/原因', '判定依据'),
-                              [(s['number'], s['action'], s['expected'], s['status'], s.get('method', 'none'),
-                                s['actual'], s.get('comparison_basis', '')) for s in case['steps']]))
+        sections.append(table(('步骤', '动作', '原预期', '业务结论', '执行过程状态', '实际层', '实际/原因', '判定依据'),
+                              [(s['number'], s['action'], s['expected'], s['status'], s.get('execution_state', '—'),
+                                s.get('method', 'none'), s['actual'], s.get('comparison_basis', '')) for s in case['steps']]))
         for step in case['steps']:
             if step.get('unobserved_required_layers'):
                 sections.append('<p class="pending">步骤' + h(step['number']) + '因已观察失败形成结论；尚未观察的必要层：'
