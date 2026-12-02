@@ -24,7 +24,7 @@
 }
 ```
 
-`report --review <文件> --final`请求收尾，不强迫所有用例通过或越权执行。状态：running为阶段报告；incomplete为尚缺评审/未测归因；finished为全步骤已有判定且评审已补齐；finished_with_gaps为未测原因已明确的带缺口收尾；--stopped单列用户停止。finished不代表全部PASS、发布准入或需求全覆盖。
+`report --review <文件> --lifecycle <execution-state.json> --final`请求收尾，不强迫所有用例通过或越权执行。启用生命周期台账时，报告会单独展示执行状态与业务结论；存在PENDING/RUNNING/OUTCOME_UNKNOWN/RECONCILING或当前case attempt未跟踪步骤时拒绝正式收尾。状态：running为阶段报告；incomplete为尚缺评审/未测归因；finished为全步骤已有判定且评审已补齐；finished_with_gaps为未测原因已明确的带缺口收尾；--stopped单列用户停止。finished不代表全部PASS、发布准入或需求全覆盖。
 
 ## HTML优先展示
 
@@ -38,7 +38,7 @@
 
 ## 统一结果来源
 
-`report`默认从相同的manifest、assessment与events生成execution-report.html、Markdown和JSON，统计只使用最新attempt，历史仍可审阅。HTML不访问被测服务，也不产生新业务观察；内置版无需额外HTML依赖。
+`report`从相同的manifest、assessment与events生成；使用生命周期台账的运行还应传入`--lifecycle`，避免较早attempt的PASS掩盖当前未完成或未知状态。execution-report.html、Markdown和JSON，统计只使用最新attempt，历史仍可审阅。HTML不访问被测服务，也不产生新业务观察；内置版无需额外HTML依赖。
 
 项目已使用pytest时可沿用pytest-html：脚本记录与Agent交互观察汇总到相同的原用例集合，再生成主报告。pytest函数数/通过数不代表原用例充分执行，skipped要在业务状态上区分BLOCK与NOT RUN。渲染已有观察需明确是报告步骤，不将它称为又执行了一轮业务。图像/响应只收集本轮必要的脱敏片段。
 
