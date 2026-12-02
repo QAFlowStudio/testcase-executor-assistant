@@ -14,7 +14,7 @@ This ledger records what the Agent is doing. It is deliberately separate from th
 | `BLOCKED` | Execution cannot proceed because a required condition is unavailable | Terminal for this attempt |
 | `NOT RUN` | The attempt was deliberately not executed | Terminal for this attempt |
 
-`OBSERVATION_RECORDED` does not mean PASS. Read the matching event to learn whether the business result is PASS or FAIL. The lifecycle ledger must not be used as a substitute for `events.jsonl`.
+`OBSERVATION_RECORDED` means a validated event (which may record PASS, FAIL, BLOCK, or NOT RUN) exists for this exact attempt; it does not mean PASS. Read the matching event for the business result. `BLOCKED`/`NOT RUN` lifecycle states are used when execution stops without a corresponding event. The lifecycle ledger must not be used as a substitute for `events.jsonl`.
 
 ## Normal workflow
 
