@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from execution_state import current_states, transition
+from execution_state import current_states, transition, reconcile_event_journal
 
 
 class ExecutionStateTests(unittest.TestCase):
@@ -98,6 +98,37 @@ class ExecutionStateTests(unittest.TestCase):
         self.assertEqual((current[0]["attempt"], current[0]["state"]), (2, "PENDING"))
         history = json.loads(self.ledger.read_text(encoding="utf-8"))["transitions"]
         self.assertEqual(len(history), 3)
+
+    def test_crash_reconciliation_marks_missing_event_unknown(self):
+        self.move("PENDING")
+        self.move("RUNNING")
+        result = reconcile_event_journal(self.ledger, "synthetic-run", [])
+        self.assertEqual(result["changes"][0]["state"], "OUTCOME_UNKNOWN")
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"], "OUTCOME_UNKNOWN")
+
+    def test_crash_reconciliation_recovers_matching_durable_event(self):
+        self.move("PENDING")
+        self.move("RUNNING")
+        events = [{"run_id": "synthetic-run", "case_id": "TC-SYN-1",
+                   "step": 1, "attempt": 1, "status": "PASS"}]
+        result = reconcile_event_journal(self.ledger, "synthetic-run", events)
+        self.assertEqual(result["changes"][0]["state"], "OBSERVATION_RECORDED")
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"],
+                         "OBSERVATION_RECORDED")
+
+    def test_crash_reconciliation_rejects_recorded_state_without_event(self):
+        self.move("PENDING")
+        self.move("RUNNING")
+        self.move("OBSERVATION_RECORDED", "event_recorded: synthetic event appended")
+        with self.assertRaisesRegex(ValueError, "has no event"):
+            reconcile_event_journal(self.ledger, "synthetic-run", [])
+
+    def test_crash_reconciliation_reports_untracked_legacy_event(self):
+        self.move("PENDING")
+        events = [{"run_id": "synthetic-run", "case_id": "TC-SYN-1",
+                   "step": 1, "attempt": 1, "status": "PASS"}]
+        result = reconcile_event_journal(self.ledger, "synthetic-run", events)
+        self.assertEqual(result["warnings"][0]["untracked_events"][0]["case_id"], "TC-SYN-1")
 
     def test_concurrent_writer_lock_is_respected(self):
         lock = self.ledger.with_name(self.ledger.name + ".lock")
