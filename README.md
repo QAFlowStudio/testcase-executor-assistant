@@ -17,6 +17,15 @@ AI Agent 负责理解项目、判断验证层与移交边界、处理前置依�
 - **隐私交付副本**：私有事件留在工作区；报告递归处理常见敏感字段、移除个人绝对路径、排除认证文件，复制引用证据为相对链接，并输出export-check.json。
 - **公共能力与行为场景**：提供可选能力契约及ensure_object，配套本地隔离流程测试；先复用项目已有实现，避免另一套重复框架。
 
+
+### V2：Agent 执行可靠性与跨平台回归
+
+- 执行事件日志改为完整校验后原子替换，降低进程中断造成 JSONL 半写入/尾行损坏的风险；JSON 工件也通过同目录临时文件原子发布。
+- 新增跨平台 Python 回归工作流：Ubuntu/Windows × Python 3.10–3.13，在 push、PR 和手动触发时运行合成测试。
+- Codex 为首选入口；Claude Code 通过通用 `SKILL.md` 与标准 Python CLI/测试命令使用同一执行协议，不依赖 Codex 专属运行时。
+
+原子替换提升单次文件发布的崩溃安全性；当前事件日志仍采用单写入者锁，不应让多个 Agent/进程并行写同一 run。若锁文件在进程异常退出后残留，需先确认没有活动写入者再人工清理，不能直接删除活动锁。
+
 ## 能做什么
 
 - 接入 [testcase-design-assistant](https://github.com/QAFlowStudio/testcase-design-assistant)（点击前往仓库下载）九列逐步骤 Excel、`cases.json`，以及经忠实映射的 Markdown/JSON 用例。
