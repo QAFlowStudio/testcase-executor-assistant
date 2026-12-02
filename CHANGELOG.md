@@ -12,6 +12,7 @@
 - 恢复时即使事件日志文件尚未创建，也按“没有可验证的持久化观察”处理，将中断执行保留为 `OUTCOME_UNKNOWN`。
 - 每个执行 attempt 绑定不可变的 assessment `plan_digest`；同一 attempt 不允许中途切换计划版本，新 attempt 才能绑定新修订。
 - 新增 `resume` 安全续跑规划命令：先对账状态与事件，再逐步骤给出下一动作；不自动执行或重放业务操作。
+- `validate`/`report` 支持传入生命周期台账，独立展示执行过程状态；未知或未跟踪步骤会阻止正式收尾，避免旧 PASS 在新 attempt 尚未完成时被误认为当前结论。
 - 增加跨平台 Python 回归工作流，覆盖 Ubuntu/Windows 与 Python 3.10–3.13。
 - 扩展文件原子发布能力，覆盖事件日志、JSON、Markdown 和 HTML 报告。
 - 前置数据创建增加写前意图（write-ahead intent），在业务写入前持久化 `creation_pending` 状态。
