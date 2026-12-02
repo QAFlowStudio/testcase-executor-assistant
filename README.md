@@ -84,7 +84,8 @@ python -m unittest discover -s scripts -p 'test_*.py' -v
 - 不因创建测试数据或准备脚本成功就判定业务用例 PASS。
 - 对写入结果未知的请求先查询并核实；不盲目重试可能已成功的业务写入。
 - 前置数据创建先持久化 `creation_pending` 意图。恢复时必须按场景别名/唯一键及意图 ID 精确查询；查询结果不唯一或无法确认时保持待核实，不自动再次创建。
-- 同一个 run 的事件日志采用单写入者策略；不要让多个 Agent/进程并发写同一日志。
+- 同一个 run 的事件日志和执行状态台账采用单写入者策略；不要让多个 Agent/进程并发写同一文件。
+- 执行生命周期台账与业务观察日志分离；`OBSERVATION_RECORDED` 不代表 PASS，须以事件日志中的实际结论为准。
 - 报告导出前审阅截图、个人信息和业务敏感内容。自动脱敏不能保证发现全部敏感信息。
 - 原始用例、项目源码、凭据、真实业务数据和未脱敏证据不得提交到公共仓库。
 
@@ -96,6 +97,7 @@ python -m unittest discover -s scripts -p 'test_*.py' -v
 - [数据准备](references/data-preparation.md)：前置数据探索、创建、复用与保留。
 - [公共能力契约](references/capability-contract.md)：公共准备能力的输入、输出和验证要求。
 - [结果契约](references/results.md)：事件、检查项、证据和计划绑定规则。
+- [执行生命周期](references/execution-lifecycle.md)：Agent 执行状态机、未知结果恢复与 attempt 约束。
 - [质量报告](references/quality-report.md)：报告结构、质量判断与收尾。
 - [行为验证](references/behavior-validation.md)：隔离合成场景与验证边界。
 - [CHANGELOG](CHANGELOG.md)：正式版本和未发布改进记录。
