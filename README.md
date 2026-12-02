@@ -22,7 +22,7 @@ AI Agent 负责理解项目、判断验证层与移交边界、处理前置依�
 
 - 执行事件日志改为完整校验后原子替换，降低进程中断造成 JSONL 半写入/尾行损坏的风险；JSON 工件也通过同目录临时文件原子发布。
 - 新增跨平台 Python 回归工作流：Ubuntu/Windows × Python 3.10–3.13，在 push、PR 和手动触发时运行合成测试。
-- Codex 为首选入口；Claude Code 通过通用 `SKILL.md` 与标准 Python CLI/测试命令使用同一执行协议，不依赖 Codex 专属运行时。
+- Codex 为首选入口；Claude Code 通过 `.claude/skills/testcase-executor-assistant/SKILL.md` 入口加载仓库根目录的通用 `SKILL.md`，并使用相同 Python CLI/测试命令，不依赖 Codex 专属运行时。
 
 原子替换提升单次文件发布的崩溃安全性；当前事件日志仍采用单写入者锁，不应让多个 Agent/进程并行写同一 run。若锁文件在进程异常退出后残留，需先确认没有活动写入者再人工清理，不能直接删除活动锁。
 
@@ -123,7 +123,7 @@ python -m venv .venv
 .\.venv\Scripts\python -m unittest discover -s scripts -p 'test_*.py' -v
 ```
 
-当前包含 69 项合成测试，覆盖接入、回填、HTML、计划修订、证据摘要、分层检查、质量评审/收尾、隐私导出及本地HTTP服务的数据准备/复用。不访问真实业务系统；流程机制测试不等于已验证全部Agent业务判断。完整行为走查场景见[隔离行为验证](references/behavior-validation.md)，命令及支持限制见 [用例接入与命令](references/case-intake.md)。
+当前包含 73 项合成测试，覆盖接入、回填、HTML、计划修订、证据摘要、分层检查、质量评审/收尾、隐私导出及本地HTTP服务的数据准备/复用。不访问真实业务系统；流程机制测试不等于已验证全部Agent业务判断。完整行为走查场景见[隔离行为验证](references/behavior-validation.md)，命令及支持限制见 [用例接入与命令](references/case-intake.md)。
 
 本版本另做了实际本地浏览器/UI/API/组合流程验证，以及独立Agent的6例合成任务执行：4通过、1因排除依赖阻塞、1建议研发内部验证；前置对象实际创建并复用，禁止入口无请求。它提供执行行为证据，不代表真实产品验收或保证所有未来任务正确。测试产物不包含在公共skill中。
 
