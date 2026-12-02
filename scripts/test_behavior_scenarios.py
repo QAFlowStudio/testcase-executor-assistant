@@ -55,8 +55,9 @@ class BehaviorScenarios(unittest.TestCase):
         with urlopen(self.base + path, timeout=3) as response:
             return json.load(response)
 
-    def find(self, known_id):
-        return next((r for r in self.get('/groups')['groups'] if not known_id or r['id'] == known_id), None)
+    def find(self, *, alias, known_id):
+        return next((r for r in self.get('/groups')['groups']
+                     if r.get('alias') == alias and (not known_id or r['id'] == known_id)), None)
 
     def create(self):
         with urlopen(Request(self.base + '/groups', data=json.dumps({'name': 'synthetic scenario', 'alias': 'scenario/group'}).encode(),
@@ -75,6 +76,14 @@ class BehaviorScenarios(unittest.TestCase):
                     persist=lambda obj: self.snapshots.append(copy.deepcopy(obj)), allow_create=True, reconcile=self.reconcile)
         args.update(kw)
         return ensure_object(**args)
+
+    def test_initial_lookup_does_not_reuse_another_scenarios_object(self):
+        unrelated = {'id': 'unrelated-1', 'name': 'unrelated', 'alias': 'scenario/unrelated', 'state': 'ready'}
+        Sandbox.records[unrelated['id']] = unrelated
+        record = self.ensure()
+        self.assertNotEqual(record['id'], 'unrelated-1')
+        self.assertEqual(record['alias'], 'scenario/group')
+        self.assertEqual(Sandbox.creates, 1)
 
     def test_dependency_discovery_then_authorized_data_creation_and_query(self):
         self.assertEqual(self.get('/contract')['create'], 'POST /groups')
