@@ -70,6 +70,16 @@ class ExecutionRecordsTests(unittest.TestCase):
                                    step=1, attempt=1, state='RUNNING', reason='synthetic action')
         return ledger
 
+    def test_reconcile_cli_handles_absent_event_journal_conservatively(self):
+        ledger = self.lifecycle_ledger()
+        missing_events = self.root / 'not-created-events.jsonl'
+        result, output = self.run_cli([
+            'reconcile', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--events', str(missing_events), '--assessment', str(self.assessment_path)
+        ])
+        self.assertEqual(result, 0, output)
+        self.assertEqual(current_states(ledger, 'fixture-run')[0]['state'], 'OUTCOME_UNKNOWN')
+
     def test_cli_rejects_ledger_identity_outside_manifest(self):
         ledger = self.root / 'foreign-execution-state.json'
         transition_execution_state(ledger, run_id='fixture-run', case_id='TC-FOREIGN',
