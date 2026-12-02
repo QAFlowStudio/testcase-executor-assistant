@@ -156,6 +156,23 @@ class ExecutionRecordsTests(unittest.TestCase):
             self.append(self.event())
         self.assertEqual(self.events.read_bytes(),before)
 
+    def test_lock_contains_owner_metadata_while_journal_is_validated(self):
+        original = records.load_events
+        lock = self.events.with_name('events.jsonl.lock')
+        observed = {}
+
+        def inspect_lock(path, manifest, assessment=None):
+            observed.update(json.loads(lock.read_text(encoding='utf-8')))
+            return original(path, manifest, assessment)
+
+        with patch.object(records, 'load_events', side_effect=inspect_lock):
+            self.append(self.event())
+        self.assertEqual(observed['run_id'], 'fixture-run')
+        self.assertEqual(observed['events'], str(self.events))
+        self.assertEqual(observed['pid'], __import__('os').getpid())
+        self.assertIn('created_at', observed)
+        self.assertFalse(lock.exists())
+
     def test_other_writer_lock_is_respected(self):
         lock=self.events.with_name('events.jsonl.lock');lock.write_text('another writer')
         with self.assertRaises(FileExistsError):self.append(self.event())
