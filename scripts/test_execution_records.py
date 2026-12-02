@@ -70,6 +70,17 @@ class ExecutionRecordsTests(unittest.TestCase):
                                    step=1, attempt=1, state='RUNNING', reason='synthetic action')
         return ledger
 
+    def test_cli_rejects_ledger_identity_outside_manifest(self):
+        ledger = self.root / 'foreign-execution-state.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-FOREIGN',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic foreign state')
+        result, output = self.run_cli([
+            'state', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--run-id', 'fixture-run'
+        ])
+        self.assertEqual(result, 2)
+        self.assertIn('outside manifest', output)
+
     def test_cli_refuses_recorded_state_without_event_journal(self):
         ledger = self.lifecycle_ledger()
         result, output = self.run_cli([
