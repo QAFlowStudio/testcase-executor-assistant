@@ -2,6 +2,8 @@
 import argparse
 import base64
 import copy
+import io
+import sys
 import json
 import tempfile
 import unittest
@@ -9,6 +11,9 @@ import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
+from contextlib import redirect_stderr, redirect_stdout
+
+from execution_state import transition as transition_execution_state, current_states
 
 import execution_records as records
 
@@ -49,6 +54,58 @@ class ExecutionRecordsTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def run_cli(self, arguments):
+        output = io.StringIO()
+        with patch.object(sys, 'argv', ['execution_records.py', *arguments]):
+            with redirect_stdout(output), redirect_stderr(output):
+                result = records.main()
+        return result, output.getvalue()
+
+    def lifecycle_ledger(self):
+        ledger = self.root / 'execution-state.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic plan')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='RUNNING', reason='synthetic action')
+        return ledger
+
+    def test_cli_refuses_recorded_state_without_event_journal(self):
+        ledger = self.lifecycle_ledger()
+        result, output = self.run_cli([
+            'transition', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--run-id', 'fixture-run', '--case-id', 'TC-001', '--step', '1', '--attempt', '1',
+            '--state', 'OBSERVATION_RECORDED', '--reason', 'event_recorded: claimed event'
+        ])
+        self.assertEqual(result, 2)
+        self.assertIn('--events', output)
+        self.assertEqual(current_states(ledger, 'fixture-run')[0]['state'], 'RUNNING')
+
+    def test_cli_requires_exact_matching_event_attempt(self):
+        ledger = self.lifecycle_ledger()
+        self.append([self.event(case='TC-001', step=1, attempt=2)])
+        result, output = self.run_cli([
+            'transition', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--run-id', 'fixture-run', '--case-id', 'TC-001', '--step', '1', '--attempt', '1',
+            '--state', 'OBSERVATION_RECORDED', '--reason', 'event_recorded: wrong attempt',
+            '--events', str(self.events), '--assessment', str(self.assessment_path)
+        ])
+        self.assertEqual(result, 2)
+        self.assertIn('No validated observation event matches', output)
+        self.assertEqual(current_states(ledger, 'fixture-run')[0]['state'], 'RUNNING')
+
+    def test_cli_accepts_matching_validated_event(self):
+        ledger = self.lifecycle_ledger()
+        self.append([self.event(case='TC-001', step=1, attempt=1)])
+        result, output = self.run_cli([
+            'transition', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--run-id', 'fixture-run', '--case-id', 'TC-001', '--step', '1', '--attempt', '1',
+            '--state', 'OBSERVATION_RECORDED', '--reason', 'event_recorded: validated event appended',
+            '--events', str(self.events), '--assessment', str(self.assessment_path)
+        ])
+        self.assertEqual(result, 0, output)
+        self.assertEqual(current_states(ledger, 'fixture-run')[0]['state'], 'OBSERVATION_RECORDED')
+
 
     def make_assessment(self, items=None):
         if items is None:
