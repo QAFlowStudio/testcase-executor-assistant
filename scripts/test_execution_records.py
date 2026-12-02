@@ -119,6 +119,17 @@ class ExecutionRecordsTests(unittest.TestCase):
         row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 1)
         self.assertEqual(row['next_action'], 'ASSESS_PLAN_BEFORE_EXECUTION')
 
+    def test_resume_plan_marks_untouched_steps_not_run_in_latest_case_attempt(self):
+        states = [
+            {'case_id': 'TC-001', 'step': 1, 'attempt': 2, 'state': 'PENDING'},
+            {'case_id': 'TC-001', 'step': 2, 'attempt': 1, 'state': 'OBSERVATION_RECORDED'},
+        ]
+        plan = records.build_resume_plan(self.manifest, self.assessment, states, [])
+        row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 2)
+        self.assertEqual(row['attempt'], 2)
+        self.assertEqual(row['lifecycle_state'], 'NOT RUN IN CURRENT CASE ATTEMPT')
+        self.assertEqual(row['next_action'], 'RECORD_NOT_RUN_FOR_CURRENT_CASE_ATTEMPT')
+
     def test_resume_plan_flags_plan_revision_mismatch(self):
         ledger = self.root / 'bound-ledger.json'
         transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
