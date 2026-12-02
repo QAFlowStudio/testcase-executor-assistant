@@ -128,6 +128,34 @@ class ExecutionStateTests(unittest.TestCase):
         self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"],
                          "OBSERVATION_RECORDED")
 
+    def test_reconciliation_rejects_event_from_different_plan_revision(self):
+        transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=1, state="PENDING", reason="synthetic plan",
+                   plan_digest="sha256:approved-plan")
+        transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=1, state="RUNNING", reason="synthetic start",
+                   plan_digest="sha256:approved-plan")
+        events = [{"run_id": "synthetic-run", "case_id": "TC-SYN-1",
+                   "step": 1, "attempt": 1, "status": "PASS",
+                   "plan_digest": "sha256:other-plan"}]
+        with self.assertRaisesRegex(ValueError, "plan_digest conflict"):
+            reconcile_event_journal(self.ledger, "synthetic-run", events)
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"], "RUNNING")
+
+    def test_reconciliation_accepts_event_from_bound_plan_revision(self):
+        transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=1, state="PENDING", reason="synthetic plan",
+                   plan_digest="sha256:approved-plan")
+        transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=1, state="RUNNING", reason="synthetic start",
+                   plan_digest="sha256:approved-plan")
+        events = [{"run_id": "synthetic-run", "case_id": "TC-SYN-1",
+                   "step": 1, "attempt": 1, "status": "PASS",
+                   "plan_digest": "sha256:approved-plan"}]
+        reconcile_event_journal(self.ledger, "synthetic-run", events)
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"],
+                         "OBSERVATION_RECORDED")
+
     def test_crash_reconciliation_rejects_recorded_state_without_event(self):
         self.move("PENDING")
         self.move("RUNNING")
