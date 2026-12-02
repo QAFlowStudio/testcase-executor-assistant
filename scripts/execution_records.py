@@ -17,6 +17,7 @@ from html_report import render_html
 from record_contracts import (canonical_digest, plan_digest, evidence_metadata, verify_evidence, normalize_checks,
                               validate_checks, observation_fingerprint, read_review, closure, private_evidence)
 from privacy_export import project_report, sanitize
+from reliability import atomic_write_text
 
 STATUSES = ("PASS", "FAIL", "BLOCK", "NOT RUN")
 EXECUTION_METHODS = ("web_ui", "api", "hybrid")
@@ -514,21 +515,17 @@ def append_events(args):
             if 'evidence_metadata' in event:
                 verify_evidence(event, filenames)
             event['evidence_metadata'] = evidence_metadata(filenames)
-        # Validation paths must resolve relative to the journal, not the batch file.
-        payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in [*existing, *incoming])
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".jsonl",
-                                         dir=target.parent, delete=False) as handle:
-            temporary = Path(handle.name)
-            handle.write(payload)
-        validated = load_events(temporary, manifest, assessment)
-        additions = validated[len(existing):]
-        needs_lf = target.exists() and target.stat().st_size > 0 and not target.read_bytes().endswith(b"\n")
-        with target.open("ab") as handle:
-            if needs_lf:
-                handle.write(b"\n")
-            handle.write("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in additions).encode("utf-8"))
-            handle.flush()
-            os.fsync(handle.fileno())
+        # Validate the complete new journal before one atomic replacement. This avoids
+        # leaving a truncated JSONL tail if the process or filesystem fails mid-append.
+        payload = "".join(json.dumps(e, ensure_ascii=False) + "\\n" for e in [*existing, *incoming])
+        temporary = target.with_name(target.name + ".validation.tmp")
+        try:
+            atomic_write_text(temporary, payload)
+            validated = load_events(temporary, manifest, assessment)
+            additions = validated[len(existing):]
+            atomic_write_text(target, payload)
+        finally:
+            temporary.unlink(missing_ok=True)
         return {"events": str(target), "appended": len(additions), "total": len(validated)}
     finally:
         if temporary is not None:
