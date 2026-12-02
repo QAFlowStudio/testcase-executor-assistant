@@ -559,6 +559,7 @@ def aggregate(statuses):
 
 def current_results(manifest, events, assessment=None, lifecycle_states=None):
     planned = {(i["case_id"], s): i for i in assessment["items"] for s in i["steps"]} if assessment else {}
+    lifecycle_enabled = lifecycle_states is not None
     lifecycle_states = lifecycle_states or []
     lifecycle = {(item["case_id"], item["step"]): item for item in lifecycle_states}
     results = []
@@ -572,7 +573,7 @@ def current_results(manifest, events, assessment=None, lifecycle_states=None):
             event = latest.get(step["number"])
             lifecycle_item = lifecycle.get((case["id"], step["number"]))
             lifecycle_state = (lifecycle_item["state"] if lifecycle_item and lifecycle_item["attempt"] == attempt
-                               else "NOT RUN IN CURRENT CASE ATTEMPT" if lifecycle_item else "UNTRACKED") if lifecycle_states else None
+                               else "NOT RUN IN CURRENT CASE ATTEMPT" if lifecycle_item else "UNTRACKED") if lifecycle_enabled else None
             steps.append({**step, "status": event["status"] if event else "NOT RUN",
                           "actual": event["actual"] if event else
                           ("执行过程状态：" + lifecycle_state if lifecycle_state else "本 attempt 无执行记录"),
@@ -851,7 +852,7 @@ def validate(args):
     event_path = Path(args.events).resolve() if args.events else None
     events = load_events(event_path, manifest, assessment)
     lifecycle_path = getattr(args, 'lifecycle', None)
-    lifecycle_states, lifecycle_reconciliation = [], None
+    lifecycle_states, lifecycle_reconciliation = None, None
     if lifecycle_path:
         validate_lifecycle_scope(lifecycle_path, manifest)
         lifecycle_reconciliation = reconcile_event_journal(lifecycle_path, manifest['run_id'], events)
@@ -908,7 +909,7 @@ def report(args):
     event_path = Path(args.events).resolve() if args.events else None
     events = load_events(event_path, manifest, assessment)
     lifecycle_path = getattr(args, 'lifecycle', None)
-    lifecycle_states = current_states(lifecycle_path, manifest['run_id']) if lifecycle_path else []
+    lifecycle_states = current_states(lifecycle_path, manifest['run_id']) if lifecycle_path else None
     results = current_results(manifest, events, assessment, lifecycle_states)
     context = read_context(Path(args.context).resolve(), manifest) if getattr(args, "context", None) else {}
     stats = execution_summary(results)
