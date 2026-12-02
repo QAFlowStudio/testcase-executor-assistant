@@ -11,7 +11,7 @@ TRANSITIONS = {
     "PENDING": {"RUNNING", "BLOCKED", "NOT RUN"},
     "RUNNING": {"OUTCOME_UNKNOWN", "OBSERVATION_RECORDED", "BLOCKED", "NOT RUN"},
     "OUTCOME_UNKNOWN": {"RECONCILING"},
-    "RECONCILING": {"OBSERVATION_RECORDED", "OUTCOME_UNKNOWN", "BLOCKED", "RUNNING"},
+    "RECONCILING": {"OBSERVATION_RECORDED", "OUTCOME_UNKNOWN", "RUNNING"},
     "OBSERVATION_RECORDED": set(),
     "BLOCKED": set(),
     "NOT RUN": set(),
@@ -67,6 +67,10 @@ def _load(path, run_id):
             if prior == "RECONCILING" and state == "RUNNING":
                 require(reason.startswith(("confirmed_not_committed:", "idempotent_retry:")),
                         "Reconciliation may resume execution only with confirmed_not_committed: or idempotent_retry: evidence")
+            if state == "OBSERVATION_RECORDED":
+                required_prefix = "verified_and_recorded:" if prior == "RECONCILING" else "event_recorded:"
+                require(reason.startswith(required_prefix),
+                        f"OBSERVATION_RECORDED requires reason prefix {required_prefix}")
             current[key] = state
     return value
 
@@ -111,6 +115,10 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason):
             if prior == "RECONCILING" and state == "RUNNING":
                 require(reason.strip().startswith(("confirmed_not_committed:", "idempotent_retry:")),
                         "Reconciliation may resume execution only with confirmed_not_committed: or idempotent_retry: evidence")
+            if state == "OBSERVATION_RECORDED":
+                required_prefix = "verified_and_recorded:" if prior == "RECONCILING" else "event_recorded:"
+                require(reason.strip().startswith(required_prefix),
+                        f"OBSERVATION_RECORDED requires reason prefix {required_prefix}")
         ledger["transitions"].append({
             "case_id": case_id, "step": step, "attempt": attempt,
             "state": state, "reason": reason.strip(), "changed_at": _now(),
