@@ -601,7 +601,6 @@ def current_results(manifest, events, assessment=None, lifecycle_states=None):
                     bound = next(p for p in [*assessment.get('history', []), assessment] if p.get('plan_digest') == event['plan_digest'])
                     steps[-1]['assessment'] = next(i for i in bound['items'] if i['case_id'] == case['id'] and step['number'] in i['steps'])
         results.append({**case, "attempt": attempt, "steps": steps,
-                        "execution_state": "tracked" if lifecycle_states else "not_tracked",
                         "status": aggregate([s["status"] for s in steps]),
                         "history": history,
                         "had_prior_failure": any(e["status"] == "FAIL" and e["attempt"] < attempt
