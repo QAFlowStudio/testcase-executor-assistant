@@ -97,7 +97,7 @@ python -m unittest discover -s scripts -p 'test_*.py' -v
 - [数据准备](references/data-preparation.md)：前置数据探索、创建、复用与保留。
 - [公共能力契约](references/capability-contract.md)：公共准备能力的输入、输出和验证要求。
 - [结果契约](references/results.md)：事件、检查项、证据和计划绑定规则。
-- [执行生命周期](references/execution-lifecycle.md)：Agent 执行状态机、未知结果恢复与 attempt 约束。
+- [执行生命周期](references/execution-lifecycle.md)：Agent 执行状态机、崩溃后事件对账、未知结果恢复与 attempt 约束。
 - [质量报告](references/quality-report.md)：报告结构、质量判断与收尾。
 - [行为验证](references/behavior-validation.md)：隔离合成场景与验证边界。
 - [CHANGELOG](CHANGELOG.md)：正式版本和未发布改进记录。
