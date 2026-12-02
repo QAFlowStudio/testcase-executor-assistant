@@ -517,7 +517,7 @@ def append_events(args):
             event['evidence_metadata'] = evidence_metadata(filenames)
         # Validate the complete new journal before one atomic replacement. This avoids
         # leaving a truncated JSONL tail if the process or filesystem fails mid-append.
-        payload = "".join(json.dumps(e, ensure_ascii=False) + "\\n" for e in [*existing, *incoming])
+        payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in [*existing, *incoming])
         temporary = target.with_name(target.name + ".validation.tmp")
         try:
             atomic_write_text(temporary, payload)
