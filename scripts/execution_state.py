@@ -55,6 +55,10 @@ def _load(path, run_id):
         if prior is None:
             previous_attempts = [a for cid, step, a in current if (cid, step) == key[:2]]
             expected_attempt = max(previous_attempts, default=0) + 1
+            if previous_attempts:
+                prior_key = (key[0], key[1], expected_attempt - 1)
+                require(current.get(prior_key) in TERMINAL,
+                        "Cannot start a new attempt until the previous attempt is terminal")
             require(key[2] == expected_attempt and state == "PENDING",
                     "A new attempt must be the next sequential attempt and start PENDING")
             current[key] = state
@@ -91,8 +95,12 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason):
         prior = current.get(key)
         if prior is None:
             previous = [a for cid, number, a in current if (cid, number) == (case_id, step)]
-            require(attempt == max(previous, default=0) + 1,
+            previous_attempt = max(previous, default=0)
+            require(attempt == previous_attempt + 1,
                     "A new attempt must be the next sequential attempt")
+            if previous_attempt:
+                require(current.get((case_id, step, previous_attempt)) in TERMINAL,
+                        "Cannot start a new attempt until the previous attempt is terminal")
             require(state == "PENDING", "A new attempt must start PENDING")
         else:
             require(state in TRANSITIONS[prior],
