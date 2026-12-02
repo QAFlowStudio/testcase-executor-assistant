@@ -60,7 +60,7 @@ class ExecutionStateTests(unittest.TestCase):
         self.move("RUNNING")
         self.move("OBSERVATION_RECORDED", "event_recorded: synthetic event appended")
         with self.assertRaisesRegex(ValueError, "Illegal execution state transition"):
-            self.move("FAILED")
+            self.move("BLOCKED")
 
     def test_reconciliation_cannot_be_closed_as_blocked_while_outcome_is_unknown(self):
         self.move("PENDING")
