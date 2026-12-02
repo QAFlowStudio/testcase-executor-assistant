@@ -144,7 +144,7 @@ class BehaviorScenarios(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.ensure(create=uncertain_without_commit)
         self.assertEqual(self.context['data'][0]['preparation_status'], 'creation_pending')
-        with self.assertRaisesRegex(ValueError, 'creation is pending'):
+        with self.assertRaisesRegex(ValueError, 'outcome remains unknown'):
             self.ensure()
         self.assertEqual(calls, ['create'])
         self.assertEqual(Sandbox.creates, 0)
