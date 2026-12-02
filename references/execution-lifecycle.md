@@ -26,7 +26,9 @@ python scripts/execution_records.py transition --ledger work/execution-state.jso
 # Execute and capture actual evidence.
 # Append the validated observation to events.jsonl.
 python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state OBSERVATION_RECORDED --reason "matching event appended and validated"
-python scripts/execution_records.py state --ledger work/execution-state.json --run-id RUN-001
+python scripts/execution_records.py state --ledger work/execution-state.json --manifest work/manifest.json --run-id RUN-001
+# After interruption, validate the journal and reconcile the lifecycle ledger.
+python scripts/execution_records.py reconcile --ledger work/execution-state.json --manifest work/manifest.json --events work/events.jsonl --assessment work/assessment.json
 ```
 
 Use `BLOCKED` or `NOT RUN` from `PENDING`/ `RUNNING` only with a concrete reason. Do not mark an observation recorded until its event has been successfully appended.
@@ -41,7 +43,7 @@ When a create/update/submit request times out or the browser disconnects after a
 4. If the side effect is found, verify its actual state and append the observation; then move to `OBSERVATION_RECORDED` with a reason beginning `verified_and_recorded:`.
 5. If the outcome remains ambiguous, return to `OUTCOME_UNKNOWN`. Do not replay the request.
 6. Mark `OBSERVATION_RECORDED` from `RUNNING` only after the matching event was appended, using a reason beginning `event_recorded:`. Do not close an unresolved `RECONCILING` state as BLOCKED; keep it `OUTCOME_UNKNOWN` until authoritative evidence resolves it.
-6. Resume `RUNNING` only when the reconciliation reason begins with `confirmed_not_committed:` (authoritative evidence that no commit occurred) or `idempotent_retry:` (a documented idempotency guarantee that prevents duplicate side effects).
+7. Resume `RUNNING` only when the reconciliation reason begins with `confirmed_not_committed:` (authoritative evidence that no commit occurred) or `idempotent_retry:` (a documented idempotency guarantee that prevents duplicate side effects).
 
 A missing item in a potentially stale list is not proof that the write did not commit.
 
@@ -61,4 +63,4 @@ The lifecycle ledger and observation journal are separate files, so a crash can 
 - If no event exists and state is `RUNNING`, determine whether the operation had a side effect. If uncertain, mark `OUTCOME_UNKNOWN`; do not assume it is safe to repeat.
 - If state is `OBSERVATION_RECORDED` but the event is missing or invalid, treat the ledger/event pair as inconsistent and investigate; do not manufacture a verdict.
 
-The ledger is an execution aid, not a distributed transaction. It does not provide cross-host locking, automatic event reconciliation, or exactly-once business operations.
+The ledger is an execution aid, not a distributed transaction. The `reconcile` command compares it with the validated event journal: a matching durable event can complete a state transition; a missing event after interruption becomes `OUTCOME_UNKNOWN`; a recorded state without an event is rejected. It does not provide cross-host locking or exactly-once business operations.
