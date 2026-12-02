@@ -55,6 +55,18 @@ def check_sources(manifest):
                     f"Source changed or missing ({key}); prepare a new run")
 
 
+def ensure_distinct_lifecycle_paths(ledger_path, manifest, *other_paths):
+    """Protect immutable inputs and the event journal from lifecycle-ledger writes."""
+    ledger = Path(ledger_path).resolve()
+    protected = {Path(path).resolve() for path in other_paths if path}
+    for key in ("source", "original_source"):
+        source = manifest.get(key)
+        if source and source.get("path"):
+            protected.add(Path(source["path"]).resolve())
+    require(ledger not in protected,
+            "Lifecycle ledger path must be distinct from manifest, source, assessment, and event journal")
+
+
 def manifest_fingerprint(manifest):
     value = {key: manifest[key] for key in ("run_id", "source", "base_url", "cases")}
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
@@ -864,6 +876,8 @@ def validate(args):
     lifecycle_path = getattr(args, 'lifecycle', None)
     lifecycle_states, lifecycle_reconciliation = None, None
     if lifecycle_path:
+        ensure_distinct_lifecycle_paths(lifecycle_path, manifest, args.manifest, event_path,
+                                        getattr(args, "assessment", None))
         validate_lifecycle_scope(lifecycle_path, manifest)
         lifecycle_reconciliation = reconcile_event_journal(lifecycle_path, manifest['run_id'], events)
         lifecycle_states = current_states(lifecycle_path, manifest['run_id'])
@@ -919,6 +933,9 @@ def report(args):
     event_path = Path(args.events).resolve() if args.events else None
     events = load_events(event_path, manifest, assessment)
     lifecycle_path = getattr(args, 'lifecycle', None)
+    if lifecycle_path:
+        ensure_distinct_lifecycle_paths(lifecycle_path, manifest, args.manifest, event_path,
+                                        getattr(args, "assessment", None))
     lifecycle_states = current_states(lifecycle_path, manifest['run_id']) if lifecycle_path else None
     results = current_results(manifest, events, assessment, lifecycle_states)
     context = read_context(Path(args.context).resolve(), manifest) if getattr(args, "context", None) else {}
@@ -1180,6 +1197,8 @@ def main():
             manifest = read_json(Path(args.manifest))
             require(manifest.get('run_id') == args.run_id,
                     "Execution lifecycle run_id must match manifest")
+            ensure_distinct_lifecycle_paths(args.ledger, manifest, args.manifest,
+                                            args.assessment, args.events)
             validate_lifecycle_scope(args.ledger, manifest)
             case = next((item for item in manifest.get('cases', []) if item.get('id') == args.case_id), None)
             require(case is not None and 1 <= args.step <= len(case.get('steps', [])),
@@ -1227,11 +1246,14 @@ def main():
             manifest = read_json(Path(args.manifest))
             require(manifest.get('run_id') == args.run_id,
                     "Execution lifecycle run_id must match manifest")
+            ensure_distinct_lifecycle_paths(args.ledger, manifest, args.manifest)
             states = validate_lifecycle_scope(args.ledger, manifest)
             result = {"states": states}
         elif args.command in ('reconcile', 'resume'):
             manifest = read_json(Path(args.manifest))
             check_sources(manifest)
+            ensure_distinct_lifecycle_paths(args.ledger, manifest, args.manifest,
+                                            args.events, args.assessment)
             validate_lifecycle_scope(args.ledger, manifest)
             assessment = load_assessment(
                 Path(args.assessment).resolve() if args.assessment else None, manifest)
