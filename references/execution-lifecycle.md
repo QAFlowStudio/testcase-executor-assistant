@@ -21,7 +21,7 @@ This ledger records what the Agent is doing. It is deliberately separate from th
 For each case/step/attempt, persist each transition before proceeding:
 
 ```powershell
-python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state PENDING --reason "scheduled by approved plan"
+python scripts/execution_records.py transition --ledger work/execution-state.json --manifest work/manifest.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state PENDING --reason "scheduled by approved plan"
 python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state RUNNING --reason "starting planned UI observation"
 # Execute and capture actual evidence.
 # Append the validated observation to events.jsonl.
