@@ -7,6 +7,7 @@
 ### Added
 - 新增独立执行生命周期台账与 CLI 状态转换，区分 Agent 执行过程和业务 PASS/FAIL 结论。
 - 新增未知结果的 `OUTCOME_UNKNOWN → RECONCILING` 恢复路径、attempt 顺序约束和生命周期合成测试。
+- 新增崩溃恢复对账命令：使用已校验事件恢复遗漏的生命周期状态；无事件的中断执行转为 `OUTCOME_UNKNOWN`，台账与事件冲突时拒绝自动修复。
 - 增加跨平台 Python 回归工作流，覆盖 Ubuntu/Windows 与 Python 3.10–3.13。
 - 扩展文件原子发布能力，覆盖事件日志、JSON、Markdown 和 HTML 报告。
 - 前置数据创建增加写前意图（write-ahead intent），在业务写入前持久化 `creation_pending` 状态。
