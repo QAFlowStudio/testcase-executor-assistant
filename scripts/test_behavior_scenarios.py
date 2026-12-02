@@ -138,7 +138,9 @@ class BehaviorScenarios(unittest.TestCase):
     def test_pending_reconciliation_does_not_pick_another_alias_object(self):
         # Existing unrelated object must never be mistaken for the pending scenario.
         unrelated = {'id': 'unrelated-1', 'name': 'unrelated', 'alias': 'scenario/unrelated', 'state': 'ready'}
+        target = {'id': 'target-1', 'name': 'target', 'alias': 'scenario/group', 'state': 'ready'}
         Sandbox.records[unrelated['id']] = unrelated
+        Sandbox.records[target['id']] = target
         self.context['data'].append({'alias': 'scenario/group', 'case_ids': ['TC-SYNTHETIC'],
                                      'intent_id': 'intent-target', 'preparation_status': 'creation_pending',
                                      'created_by_run': True})
