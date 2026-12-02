@@ -5,6 +5,8 @@
 ## Unreleased
 
 ### Added
+- 新增独立执行生命周期台账与 CLI 状态转换，区分 Agent 执行过程和业务 PASS/FAIL 结论。
+- 新增未知结果的 `OUTCOME_UNKNOWN → RECONCILING` 恢复路径、attempt 顺序约束和生命周期合成测试。
 - 增加跨平台 Python 回归工作流，覆盖 Ubuntu/Windows 与 Python 3.10–3.13。
 - 扩展文件原子发布能力，覆盖事件日志、JSON、Markdown 和 HTML 报告。
 - 前置数据创建增加写前意图（write-ahead intent），在业务写入前持久化 `creation_pending` 状态。
@@ -17,6 +19,7 @@
 - 执行锁增加所有者诊断信息；陈旧锁需确认无活动写入者后人工处理。
 
 ### Reliability
+- 生命周期状态使用独立原子写入文件，终态不可回退；未知结果未完成核实前禁止开始新 attempt。
 - 创建请求超时后不盲目重试。若对象未能被唯一确认，保持待核实状态。
 - 创建成功但后续验证失败时，保留对象 ID 和待核实台账，避免丢失现场信息。
 
