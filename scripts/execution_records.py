@@ -943,6 +943,22 @@ def review_markdown(data):
     return '\n'.join(lines) + '\n'
 
 
+
+def validate_lifecycle_scope(ledger_path, manifest):
+    """Ensure every lifecycle identity belongs to the frozen run manifest."""
+    require(isinstance(manifest, dict) and isinstance(manifest.get('run_id'), str),
+            "Invalid manifest for lifecycle operation")
+    cases = manifest.get('cases')
+    require(isinstance(cases, list), "Manifest cases must be an array")
+    case_map = {item['id']: item for item in cases}
+    states = current_states(ledger_path, manifest['run_id'])
+    require(all(item['case_id'] in case_map
+                and 1 <= item['step'] <= len(case_map[item['case_id']].get('steps', []))
+                for item in states),
+            "Execution lifecycle contains case_id/step outside manifest")
+    return states
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1016,6 +1032,7 @@ def main():
             manifest = read_json(Path(args.manifest))
             require(manifest.get('run_id') == args.run_id,
                     "Execution lifecycle run_id must match manifest")
+            validate_lifecycle_scope(args.ledger, manifest)
             case = next((item for item in manifest.get('cases', []) if item.get('id') == args.case_id), None)
             require(case is not None and 1 <= args.step <= len(case.get('steps', [])),
                     "Execution lifecycle case_id/step must exist in manifest")
@@ -1034,16 +1051,12 @@ def main():
             manifest = read_json(Path(args.manifest))
             require(manifest.get('run_id') == args.run_id,
                     "Execution lifecycle run_id must match manifest")
-            states = current_states(args.ledger, args.run_id)
-            case_map = {item['id']: item for item in manifest.get('cases', [])}
-            require(all(item['case_id'] in case_map
-                        and 1 <= item['step'] <= len(case_map[item['case_id']].get('steps', []))
-                        for item in states),
-                    "Execution lifecycle contains case_id/step outside manifest")
+            states = validate_lifecycle_scope(args.ledger, manifest)
             result = {"states": states}
         elif args.command == 'reconcile':
             manifest = read_json(Path(args.manifest))
             check_sources(manifest)
+            validate_lifecycle_scope(args.ledger, manifest)
             assessment = load_assessment(
                 Path(args.assessment).resolve() if args.assessment else None, manifest)
             events = load_events(Path(args.events).resolve(), manifest, assessment)
