@@ -103,7 +103,8 @@ python -m unittest discover -s scripts -p 'test_*.py' -v
 ## 版本与贡献
 
 - README 维护当前产品能力、安装方式和使用入口，不记录逐次提交历史。
-- 每次正式发布新版本时更新版本元数据，并在 [CHANGELOG.md](CHANGELOG.md) 记录新增、变更、修复和不兼容调整。
+- 采用语义化版本：不兼容的架构/契约调整升主版本（如 2.0.0）；兼容的新能力升次版本（如 1.5.0）；向后兼容的缺陷修复升修订版本（如 1.4.1）。
+- 每次正式发布时同步更新 `SKILL.md` 的版本元数据，并在 [CHANGELOG.md](CHANGELOG.md) 记录新增、变更、修复和不兼容调整。
 - 未发布的开发内容统一记录在 CHANGELOG 的 `Unreleased` 区域；正式发布时再归入对应版本。
 - 变更共享执行规则时，以根目录 `SKILL.md` 为唯一规范来源，并同步检查 Claude Code 入口是否仍正确引用它。
 
