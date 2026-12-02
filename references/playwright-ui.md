@@ -1,5 +1,7 @@
 # Playwright UI 执行与判定
 
+本参考用于适配计划中的 web_ui，以及 hybrid 的 UI 部分。先完成 [执行适配分析](execution-suitability.md)；API 执行另见 [API 执行](api-execution.md)。这里禁止接口替代 UI 的规则，不禁止已选定的 API 路由按契约实测。
+
 ## 通道与定位
 
 优先 Playwright MCP；按当次发现的工具说明调用，示例名称并不是硬编码依赖。通常从 browser_tabs/list 或 browser_navigate 确认目标页，再用 browser_snapshot 获取可访问性树。若用户指明已有页面/浏览器，优先选择它；不要误把另一个环境已登录的页作为当前测试角色。

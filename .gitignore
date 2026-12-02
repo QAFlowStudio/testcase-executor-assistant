@@ -21,6 +21,8 @@ manifest.json
 events.jsonl
 execution-results.json
 execution-context.json
+assessment*.json
+assessment*.md
 writeback-plan.json
 test-data.json
 *.log

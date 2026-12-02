@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import UI test cases and report real observations; never drives a browser."""
+"""Assess UI/API execution plans and report observations; never executes tests."""
 
 import argparse
 import hashlib
@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 STATUSES = ("PASS", "FAIL", "BLOCK", "NOT RUN")
+EXECUTION_METHODS = ("web_ui", "api", "hybrid")
 
 
 def require(condition, message):
@@ -45,6 +46,83 @@ def check_sources(manifest):
             path = Path(source["path"])
             require(path.is_file() and digest(path) == source["sha256"],
                     f"Source changed or missing ({key}); prepare a new run")
+
+
+def manifest_fingerprint(manifest):
+    value = {key: manifest[key] for key in ("run_id", "source", "base_url", "cases")}
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                                    separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def normalize_assessment(value, manifest):
+    require(isinstance(value, dict) and value.get("schema_version") == 1
+            and value.get("run_id") == manifest["run_id"], "Assessment schema/run_id mismatch")
+    require(isinstance(value.get("items"), list), "Assessment items must be an array")
+    expected = {(c["id"], s["number"]) for c in manifest["cases"] for s in c["steps"]}
+    seen, items = set(), []
+    for item in value["items"]:
+        require(isinstance(item, dict), "Invalid assessment item")
+        cid, steps = item.get("case_id"), item.get("steps")
+        require(isinstance(cid, str) and isinstance(steps, list) and steps,
+                "Assessment needs case_id and nonempty steps")
+        for number in steps:
+            require(type(number) is int and (cid, number) in expected, "Unknown assessment case/step")
+            require((cid, number) not in seen, "Duplicate assessment case/step")
+            seen.add((cid, number))
+        decision, route = item.get("decision"), item.get("route")
+        routes = {"execute": EXECUTION_METHODS, "blocked": (*EXECUTION_METHODS, "undetermined"),
+                  "refer": ("engineering", "manual", "product")}
+        require(decision in routes and route in routes[decision], "Invalid assessment decision/route")
+        for key in ("reason", "basis", *(('recommended_owner', 'next_action') if decision != "execute" else ())):
+            require(isinstance(item.get(key), str) and item[key].strip(), f"Assessment needs {key}")
+        # Whitelist only the public plan fields; private task state is not copied to reports.
+        items.append({key: item[key] for key in ("case_id", "steps", "decision", "route", "reason", "basis",
+                                                "recommended_owner", "next_action") if key in item})
+    require(seen == expected, "Assessment must cover every selected step exactly once")
+    decisions = {i["decision"] for i in items}
+    overall = ("execute" if decisions == {"execute"} else "partial" if "execute" in decisions else
+               "not_recommended" if "refer" in decisions else "blocked")
+    return {"schema_version": 1, "run_id": manifest["run_id"],
+            "manifest_fingerprint": manifest_fingerprint(manifest),
+            "overall": overall, "items": items}
+
+
+def assessment_markdown(plan):
+    lines = [f"# 执行适配分析：{plan['run_id']}", "", f"整体结论：`{plan['overall']}`。", "",
+             "这是基于材料的执行路由判断，不代表用例已执行或业务已通过。", "",
+             "| 用例/步骤 | 决定 | 层级/建议方式 | 理由与依据 | 建议负责人/下一步 |",
+             "| --- | --- | --- | --- | --- |"]
+    for item in plan["items"]:
+        values = [f"{item['case_id']} / {', '.join(str(s) for s in item['steps'])}", item["decision"],
+                  item["route"], item["reason"] + "；依据：" + item["basis"],
+                  item.get("recommended_owner", "当前执行者") + "；" + item.get("next_action", "按计划执行")]
+        lines.append("| " + " | ".join(escape(v) for v in values) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def assess(args):
+    manifest = read_json(Path(args.manifest))
+    check_sources(manifest)
+    plan = normalize_assessment(read_json(Path(args.input)), manifest)
+    output = Path(args.out).resolve()
+    markdown = output.with_suffix(".md")
+    require(output.suffix.lower() == ".json" and not output.exists() and not markdown.exists(),
+            "Assessment output must be a new JSON/Markdown pair")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    write_json(output, plan)
+    markdown.write_text(assessment_markdown(plan), encoding="utf-8")
+    return {"assessment": str(output), "overall": plan["overall"], "steps": sum(len(i["steps"]) for i in plan["items"])}
+
+
+def load_assessment(path, manifest):
+    if path is None:
+        require(not manifest.get("requires_assessment"), "New runs require --assessment before recording/reporting")
+        return None
+    value = read_json(path)
+    plan = normalize_assessment(value, manifest)
+    require(value.get("manifest_fingerprint") == plan["manifest_fingerprint"],
+            "Assessment does not match the current manifest; run assess")
+    return plan
 
 
 def read_context(path, manifest):
@@ -214,7 +292,7 @@ def prepare(args):
     original = Path(args.original_source).resolve() if args.original_source else None
     require(original is None or original.is_file(), "Original source missing")
     manifest = {
-        "schema_version": 1, "run_id": args.run_id,
+        "schema_version": 1, "run_id": args.run_id, "requires_assessment": True,
         "created_at": datetime.now(timezone.utc).isoformat(), "base_url": args.base_url,
         "source": {"path": str(source), "sha256": digest(source),
                    "kind": source.suffix.lower()[1:], **mapping},
@@ -231,11 +309,14 @@ def prepare(args):
             "excluded_cases": len(manifest["excluded_case_ids"])}
 
 
-def load_events(path, manifest):
+def load_events(path, manifest, assessment=None):
+    require(not manifest.get("requires_assessment") or assessment is not None,
+            "New runs require --assessment before recording/reporting")
     if path is None:
         return []
     require(path.is_file(), f"Events file missing: {path}")
     case_map = {c["id"]: c for c in manifest["cases"]}
+    planned = {(i["case_id"], s): i for i in assessment["items"] for s in i["steps"]} if assessment else {}
     events, keys = [], set()
     for line_no, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         if not line.strip():
@@ -255,6 +336,20 @@ def load_events(path, manifest):
         keys.add(key)
         status = event.get("status")
         require(status in STATUSES, f"Invalid status at {where}")
+        method = event.get("method", "web_ui")
+        require(method in (*EXECUTION_METHODS, "none"), f"Invalid execution method at {where}")
+        if planned:
+            item = planned[(cid, number)]
+            require(item["decision"] != "refer" or status == "NOT RUN",
+                    f"Referred step must remain NOT RUN at {where}")
+            require(item["decision"] != "blocked" or status in ("BLOCK", "NOT RUN"),
+                    f"Blocked assessment cannot be judged at {where}")
+            if status in ("PASS", "FAIL"):
+                require(item["decision"] == "execute" and method == item["route"],
+                        f"Execution method does not match assessment at {where}")
+            elif method != "none":
+                require(item["decision"] in ("execute", "blocked") and method == item["route"],
+                        f"Unexecuted method does not match assessment at {where}")
         require(isinstance(event.get("actual"), str) and event["actual"].strip(),
                 f"Missing actual result at {where}")
         for optional in ("comparison_basis", "shared_observation_id", "defect_id", "cleanup"):
@@ -281,14 +376,17 @@ def load_events(path, manifest):
             require(item.is_file() and item.stat().st_size > 0, f"Evidence missing/empty: {item}")
             resolved.append(str(item))
         if status in ("PASS", "FAIL"):
-            require(event.get("ui_observed") is True and evidence,
-                    f"PASS/FAIL needs UI observation and evidence at {where}")
+            require(method != "none" and evidence, f"PASS/FAIL needs execution evidence at {where}")
+            if method in ("web_ui", "hybrid"):
+                require(event.get("ui_observed") is True, f"PASS/FAIL needs UI observation at {where}")
+            if method in ("api", "hybrid"):
+                require(event.get("api_observed") is True, f"PASS/FAIL needs API observation at {where}")
             require(bool(case_map[cid]["steps"][number - 1]["expected"]),
                     f"Cannot judge missing expected result at {where}")
         else:
             require(isinstance(event.get("reason"), str) and event["reason"].strip(),
                     f"BLOCK/NOT RUN needs reason at {where}")
-        events.append({**event, "evidence": resolved})
+        events.append({**event, "method": method, "evidence": resolved})
     return events
 
 
@@ -296,6 +394,7 @@ def append_events(args):
     """Validate an entire batch before appending; no shell text encoding involved."""
     manifest = read_json(Path(args.manifest))
     check_sources(manifest)
+    assessment = load_assessment(Path(args.assessment).resolve() if getattr(args, "assessment", None) else None, manifest)
     incoming = read_json(Path(args.input))
     incoming = incoming if isinstance(incoming, list) else [incoming]
     require(incoming and all(isinstance(e, dict) for e in incoming), "Expected nonempty event object/array")
@@ -308,14 +407,14 @@ def append_events(args):
     temporary = None
     try:
         os.close(descriptor)
-        existing = load_events(target, manifest) if target.exists() else []
+        existing = load_events(target, manifest, assessment) if target.exists() else []
         # Validation paths must resolve relative to the journal, not the batch file.
         payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in [*existing, *incoming])
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".jsonl",
                                          dir=target.parent, delete=False) as handle:
             temporary = Path(handle.name)
             handle.write(payload)
-        validated = load_events(temporary, manifest)
+        validated = load_events(temporary, manifest, assessment)
         additions = validated[len(existing):]
         needs_lf = target.exists() and target.stat().st_size > 0 and not target.read_bytes().endswith(b"\n")
         with target.open("ab") as handle:
@@ -339,7 +438,8 @@ def aggregate(statuses):
     return "PASS" if statuses and all(s == "PASS" for s in statuses) else "NOT RUN"
 
 
-def current_results(manifest, events):
+def current_results(manifest, events, assessment=None):
+    planned = {(i["case_id"], s): i for i in assessment["items"] for s in i["steps"]} if assessment else {}
     results = []
     for case in manifest["cases"]:
         history = [e for e in events if e["case_id"] == case["id"]]
@@ -352,6 +452,13 @@ def current_results(manifest, events):
                           "actual": event["actual"] if event else "本 attempt 无执行记录",
                           "evidence": event.get("evidence", []) if event else [],
                           "reason": event.get("reason", "") if event else "未执行"})
+            steps[-1]["method"] = event.get("method", "web_ui") if event else "none"
+            item = planned.get((case["id"], step["number"]))
+            if item:
+                steps[-1]["assessment"] = item
+                if not event and item["decision"] in ("refer", "blocked"):
+                    steps[-1].update(status="NOT RUN" if item["decision"] == "refer" else "BLOCK",
+                                     actual=item["reason"], reason=item.get("next_action", "未执行"))
             if event:
                 for key in ("category", "comparison_basis", "observation", "shared_observation_id", "defect_id"):
                     if key in event:
@@ -377,9 +484,9 @@ def evidence_links(paths):
     return " ".join(f"[证据{i + 1}](<{Path(p).as_posix()}>)" for i, p in enumerate(paths)) or "—"
 
 
-def render_report(manifest, results, stats, context=None):
+def render_report(manifest, results, stats, context=None, assessment=None):
     context = context or {}
-    lines = [f"# UI 用例执行报告：{manifest['run_id']}", "",
+    lines = [f"# Web UI / API 用例执行报告：{manifest['run_id']}", "",
              f"目标：{manifest['base_url']}", "",
              f"源文件：{manifest['source']['path']}", "",
              f"源 SHA-256：`{manifest['source']['sha256']}`", "",
@@ -387,7 +494,7 @@ def render_report(manifest, results, stats, context=None):
              f"角色：{context.get('role', manifest.get('context', {}).get('role', '未记录'))}；"
              f"版本：{context.get('build', manifest.get('context', {}).get('build', '未核实'))}。", "",
              "浏览器/视口、数据准备与保留、授权范围和限制见本报告的数据准备与范围；未核实项由执行者说明。", "",
-             "统计和证据文件存在性由脚本校验；浏览器执行与业务结论由实际观察负责。", "",
+             "统计、适配范围和证据存在性由脚本校验；实际执行及业务结论由观察负责。", "",
              "## 本轮统计", "", "| 层级 | 总量 | PASS | FAIL | BLOCK | NOT RUN |",
              "| --- | ---: | ---: | ---: | ---: | ---: |"]
     for label, key, total in (("用例", "cases", len(results)),
@@ -397,6 +504,9 @@ def render_report(manifest, results, stats, context=None):
     lines += ["", f"用例通过率 PASS/(PASS+FAIL)：{stats['pass_rate']}。"
               f"本轮判定完成比例 (PASS+FAIL)/纳入用例：{stats['completion_rate']}。", "",
               f"未纳入本轮的源用例：{', '.join(manifest['excluded_case_ids']) or '无'}。", "",
+              f"适配分析建议移交的步骤：{stats.get('referred_steps', 0)}；"
+              f"缺条件的步骤：{stats.get('assessment_blocked_steps', 0)}；二者均保留在总量中。", "",
+              f"实际已判定步骤层级：{json.dumps(stats.get('executed_methods', {}), ensure_ascii=False)}。", "",
               f"当前独立失败组：{stats.get('failure_groups', 0)}；"
               f"当前差异观察组：{stats.get('observation_groups', 0)}。这些是按已记录ID归并的数量，不自动证明同根因。", "",
               "## 逐例结果", "", "| 编号 | 标题 | 当前 attempt | 状态 | 复测历史 |",
@@ -407,15 +517,20 @@ def render_report(manifest, results, stats, context=None):
     for c in results:
         lines += ["", f"### {c['id']}：{c['title']}", "",
                   f"前提：{'；'.join(c['preconditions']) or '未声明'}", "",
-                  "| 步骤 | 动作 | 预期 | 状态 | 实际/原因 | 证据 |",
-                  "| ---: | --- | --- | --- | --- | --- |"]
+                  "| 步骤 | 动作 | 预期 | 状态 | 实际层 | 实际/原因 | 证据 |",
+                  "| ---: | --- | --- | --- | --- | --- | --- |"]
         for s in c["steps"]:
             links = evidence_links(s["evidence"])
             actual = s["actual"]
             if s.get("comparison_basis"):
                 actual += "；判定依据：" + s["comparison_basis"]
             lines.append(f"| {s['number']} | {escape(s['action'])} | {escape(s['expected'])} | "
-                         f"{s['status']} | {escape(actual)} | {links} |")
+                         f"{s['status']} | {s.get('method', 'web_ui')} | {escape(actual)} | {links} |")
+    lines += ["", "## 执行前适配结论", ""]
+    if assessment:
+        lines.append(assessment_markdown(assessment).split("\n", 1)[1])
+    else:
+        lines.append("旧版运行未记录适配计划；仅回读历史，不视为已完成执行前分析。")
     lines += ["", "## 数据准备与范围", ""]
     if context:
         for key, label in (("allowed_origins", "允许系统"), ("excluded_systems", "排除范围"),
@@ -427,7 +542,7 @@ def render_report(manifest, results, stats, context=None):
                       "| --- | --- | --- | --- | --- | --- |"]
             for d in context["data"]:
                 values = [d["alias"], f"{d.get('id', '')} / {d.get('name', '')}",
-                          ", ".join(d.get("case_ids", [])), d.get("source_ui", "未记录"),
+                          ", ".join(d.get("case_ids", [])), d.get("creation_entry", d.get("source_ui", "未记录")),
                           d.get("final_state", "未记录"), d.get("retained", "未记录")]
                 lines.append("| " + " | ".join(escape(v) for v in values) + " |")
     else:
@@ -447,7 +562,7 @@ def render_report(manifest, results, stats, context=None):
             lines.append(f"- {c['id']} s{s['number']} [{s['status']}] {o['kind']}：{o['description']}；{evidence_links(s['evidence'])}")
     shared = {s["shared_observation_id"] for c in results for s in c["steps"] if s.get("shared_observation_id")}
     if shared:
-        lines += ["", f"本轮有 {len(shared)} 组共享 UI 观察；关联步骤共享真实操作证据，不代表各用例独立重建执行。"]
+        lines += ["", f"本轮有 {len(shared)} 组共享执行观察；关联步骤共享真实操作证据，不代表各用例独立重建执行。"]
     lines += ["", "## 失败与缺陷摘要", ""]
     groups = {}
     for c in results:
@@ -517,6 +632,11 @@ def writeback_plan(manifest, results):
                         + (f"；判定依据：{s['comparison_basis']}" if s.get("comparison_basis") else "")
                         + (f"；差异观察：{s['observation']['id']}" if s.get("observation") else "")
                         + (f"；证据见报告：{' ; '.join(Path(p).name for p in s['evidence'])}" if s["evidence"] else ""))
+                item = s.get("assessment")
+                if item:
+                    note += f"；计划：{item['decision']}/{item['route']}"
+                    if item.get("recommended_owner"):
+                        note += "；建议负责人：" + item["recommended_owner"]
                 note = wrap_note((text(note_cell.value) + "\n" + note).lstrip("\n"))
                 patches.append({"case_id": c["id"], "step": s["number"], "row": row,
                                 "result_cell": result_cell.coordinate, "notes_cell": note_cell.coordinate,
@@ -564,16 +684,21 @@ def execution_summary(results):
             "pass_rate": f"{case_counts['PASS'] / judged:.1%}" if judged else "N/A",
             "completion_rate": f"{judged / len(results):.1%}" if results else "N/A",
             "failure_groups": len(failures), "observation_groups": len(observations),
-            "shared_observation_groups": len(shared)}
+            "shared_observation_groups": len(shared),
+            "referred_steps": sum(s.get("assessment", {}).get("decision") == "refer" for c in results for s in c["steps"]),
+            "assessment_blocked_steps": sum(s.get("assessment", {}).get("decision") == "blocked" for c in results for s in c["steps"]),
+            "executed_methods": dict(Counter(s.get("method", "web_ui") for c in results for s in c["steps"]
+                                             if s["status"] in ("PASS", "FAIL")))}
 
 
 def validate(args):
     manifest = read_json(Path(args.manifest))
     require(manifest.get("schema_version") == 1, "Unsupported manifest schema")
     check_sources(manifest)
+    assessment = load_assessment(Path(args.assessment).resolve() if getattr(args, "assessment", None) else None, manifest)
     event_path = Path(args.events).resolve() if args.events else None
-    events = load_events(event_path, manifest)
-    results = current_results(manifest, events)
+    events = load_events(event_path, manifest, assessment)
+    results = current_results(manifest, events, assessment)
     read_context(Path(args.context).resolve(), manifest) if getattr(args, "context", None) else None
     return {"valid": True, "observations": len(events), **execution_summary(results)}
 
@@ -613,9 +738,10 @@ def bundle_report(output, events):
 def report(args):
     validate(args)
     manifest = read_json(Path(args.manifest))
+    assessment = load_assessment(Path(args.assessment).resolve() if getattr(args, "assessment", None) else None, manifest)
     event_path = Path(args.events).resolve() if args.events else None
-    events = load_events(event_path, manifest)
-    results = current_results(manifest, events)
+    events = load_events(event_path, manifest, assessment)
+    results = current_results(manifest, events, assessment)
     context = read_context(Path(args.context).resolve(), manifest) if getattr(args, "context", None) else {}
     stats = execution_summary(results)
     output = Path(args.out_dir).resolve()
@@ -634,15 +760,19 @@ def report(args):
             write_json(output / "writeback-plan.json", plan)
         if context:
             write_json(output / "test-data.json", context)
+        if assessment:
+            write_json(output / "assessment.json", assessment)
+            (output / "assessment.md").write_text(assessment_markdown(assessment), encoding="utf-8")
         write_json(output / "execution-results.json", {"schema_version": 1, "run_id": manifest["run_id"],
                    "base_url": manifest["base_url"], "source": manifest["source"],
                    "original_source": manifest.get("original_source"), "context": manifest.get("context", {}),
                    "execution_context": context,
+                   "assessment": assessment,
                    "workbook_delivery": "pending" if xlsx and mode == "plan" else "generated" if xlsx else "not_requested",
                    "excluded_case_ids": manifest["excluded_case_ids"], "summary": stats, "cases": results})
         delivery = ("\nExcel 尚待生成：当前为回填计划模式，需按 writeback-plan.json 完成执行副本并核验后交付。\n"
                     if xlsx and mode == "plan" else "")
-        (output / "execution-report.md").write_text(render_report(manifest, results, stats, context) + delivery,
+        (output / "execution-report.md").write_text(render_report(manifest, results, stats, context, assessment) + delivery,
                                                     encoding="utf-8")
     finally:
         if wb:
@@ -671,20 +801,28 @@ def main():
     rep.add_argument("--events")
     rep.add_argument("--out-dir", required=True)
     rep.add_argument("--context")
+    rep.add_argument("--assessment")
     rep.add_argument("--workbook-mode", choices=("copy", "plan"), default="copy")
     rep.add_argument("--bundle", action="store_true", help="Package only referenced evidence and report outputs")
     app = commands.add_parser("append", help="Validate UTF-8 JSON batch and append observations")
     app.add_argument("--manifest", required=True)
     app.add_argument("--events", required=True)
     app.add_argument("--input", required=True)
+    app.add_argument("--assessment")
     val = commands.add_parser("validate", help="Check source, event integrity, latest attempts and counts")
     val.add_argument("--manifest", required=True)
     val.add_argument("--events")
     val.add_argument("--context")
+    val.add_argument("--assessment")
+    ana = commands.add_parser("assess", help="Validate a reasoned execution plan; does not infer suitability or run tests")
+    ana.add_argument("--manifest", required=True)
+    ana.add_argument("--input", required=True)
+    ana.add_argument("--out", required=True)
     args = parser.parse_args()
     try:
         require(getattr(args, "header_row", 1) >= 1, "Header row must be positive")
-        result = {"prepare": prepare, "append": append_events, "validate": validate, "report": report}[args.command](args)
+        result = {"prepare": prepare, "append": append_events, "validate": validate, "report": report,
+                  "assess": assess}[args.command](args)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (ValueError, OSError, KeyError, TypeError) as exc:

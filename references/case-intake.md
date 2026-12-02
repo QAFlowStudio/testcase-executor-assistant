@@ -4,9 +4,13 @@
 
 先打开实际文件或链接，不能只依据文件名或设计 skill 的介绍假定内容。链接输入优先用可用连接器读取；在线源尚不可读时只索取所缺访问条件，已读取部分继续整理。没有现成用例而只有 PRD 时，请用户补充用例，或按其授权先使用设计 skill；不能自行设计一批用例后称为执行了用户用例。
 
-`scripts/execution_records.py` 是本地接入与报告辅助，不操作浏览器。JSON 模式只依赖 Python 标准库；XLSX 模式额外需要 `openpyxl`。先检查当前项目/工作区可用运行时；如缺依赖，使用工作区虚拟环境或可用文档运行时，避免改全局环境。根据实际操作系统使用 `python`、`python3` 或对应解释器路径。命令中的 skill 路径解析为本 SKILL.md 所在目录，不依赖固定用户名。
+先完成 [执行适配分析](execution-suitability.md)。纯评估或全部不适合的任务直接给结论与移交建议，无需制造用例、目标地址或运行记录。进入正式运行后再执行下面的本地命令。
+
+`scripts/execution_records.py` 是本地接入、计划校验与报告辅助，不操作浏览器或请求业务 API。JSON 模式只依赖 Python 标准库；XLSX 模式额外需要 `openpyxl`。先检查当前项目/工作区可用运行时；如缺依赖，使用工作区虚拟环境或可用文档运行时，避免改全局环境。根据实际操作系统使用 `python`、`python3` 或对应解释器路径。命令中的 skill 路径解析为本 SKILL.md 所在目录，不依赖固定用户名。
 
 ### testcase-design-assistant 九列
+
+上游设计 skill：[testcase-design-assistant 仓库与下载](https://github.com/QAFlowStudio/testcase-design-assistant)。执行 skill 可独立使用，不要求安装上游设计 skill。
 
 主表为 `测试用例`，A–I：`用例编号 / 用例标题 / 优先级 / 用例类型 / 标识 / 用例内容 / 预期结果 / 执行结果 / 备注`。
 
@@ -60,21 +64,31 @@ $executorSkill = Join-Path $env:USERPROFILE '.codex\skills\testcase-executor-ass
 python "$executorSkill\scripts\execution_records.py" prepare --source '.\cases.xlsx' --base-url 'https://test.example.com' --run-id 'search-20261202-01' --out '.\work\ui-search\manifest.json'
 ```
 
-支持可重复的 `--case-id TC-001` 选择复测范围；默认全部纳入。选择不更改来源顺序，未选编号记录在 manifest。`--original-source` 仅用于经人工忠实转换的 JSON 来源。目标 URL 不应包含账号、密码、token 或签名参数。
+支持可重复的 `--case-id TC-001` 选择复测范围；默认全部纳入。选择不更改来源顺序，未选编号记录在 manifest。`--original-source` 仅用于经人工忠实转换的 JSON 来源。Web UI 使用页面地址；API 使用已核实的服务基地址，具体路径与契约保留在用例/证据中。目标 URL 不应包含账号、密码、token 或签名参数。
 
-使用实际浏览器执行后，按 [结果契约](results.md) 将当前一条或一批观察写入 UTF-8 `observations.json`。通过正式命令校验并追加，避免控制台编码破坏中文。不要把 JSON 字符串拼进 shell，也不要在调用点另写一套状态汇总器：
+根据已完成的分析，在 `assessment-draft.json` 写入逐步骤决定和依据，结构见 [适配计划](execution-suitability.md)。每个选中步骤恰好覆盖一次。先生成绑定本轮 manifest 的计划：
 
 ```powershell
-python "$executorSkill\scripts\execution_records.py" append --manifest '.\work\ui-search\manifest.json' --events '.\work\ui-search\events.jsonl' --input '.\work\ui-search\observations.json'
-python "$executorSkill\scripts\execution_records.py" validate --manifest '.\work\ui-search\manifest.json' --events '.\work\ui-search\events.jsonl' --context '.\work\ui-search\execution-context.json'
-python "$executorSkill\scripts\execution_records.py" report --manifest '.\work\ui-search\manifest.json' --events '.\work\ui-search\events.jsonl' --context '.\work\ui-search\execution-context.json' --workbook-mode plan --out-dir '.\outputs\ui-search-01'
+python "$executorSkill\scripts\execution_records.py" assess --manifest '.\work\ui-search\manifest.json' --input '.\work\ui-search\assessment-draft.json' --out '.\work\ui-search\assessment.json'
+```
+
+`assess` 只校验结构、完整性和路由组合，输出 `assessment.json` 与 `assessment.md`，不替代分析、不提供授权，也不代表执行。新运行的 append/validate/report 必须传入该计划；源/用例变化使绑定失效。
+
+按计划实际执行 Web UI/API 后，按 [结果契约](results.md) 将当前一条或一批观察写入 UTF-8 `observations.json`。通过正式命令校验并追加，避免控制台编码破坏中文。不要把 JSON 字符串拼进 shell，也不要在调用点另写一套状态汇总器：
+
+```powershell
+python "$executorSkill\scripts\execution_records.py" append --manifest '.\work\ui-search\manifest.json' --assessment '.\work\ui-search\assessment.json' --events '.\work\ui-search\events.jsonl' --input '.\work\ui-search\observations.json'
+python "$executorSkill\scripts\execution_records.py" validate --manifest '.\work\ui-search\manifest.json' --assessment '.\work\ui-search\assessment.json' --events '.\work\ui-search\events.jsonl' --context '.\work\ui-search\execution-context.json'
+python "$executorSkill\scripts\execution_records.py" report --manifest '.\work\ui-search\manifest.json' --assessment '.\work\ui-search\assessment.json' --events '.\work\ui-search\events.jsonl' --context '.\work\ui-search\execution-context.json' --workbook-mode plan --out-dir '.\outputs\ui-search-01'
 ```
 
 `--context` 可省略；有实际数据准备、范围限制或保留要求时应维护它，结构见 [数据准备](data-preparation.md)。`append` 的批次必须全部有效才写入，重复步骤不会覆盖历史，不能把错误批次当成已落盘。它使用日志旁 `.lock` 防止同时追加；锁存在时先确认是否有运行中的写入，不擅自删除其他运行的锁。当前流程是串行写入，不通过锁扩大为并行业务测试。
 
-输出目录需为新目录或空目录，避免覆盖旧运行。报告前再次核对源文件及 `--original-source` 的摘要；来源变更或丢失时拒绝沿用本轮结果。尚无事件时可以省略 `--events`，报告所有选中步骤为 NOT RUN；不得把此类报告当成真实执行结果。
+输出目录需为新目录或空目录，避免覆盖旧运行。报告前再次核对源文件及 `--original-source` 的摘要；来源变更或丢失时拒绝沿用本轮结果。尚无事件时可以省略 `--events`；execute 与 refer 步骤显示 NOT RUN，计划中 blocked 的步骤显示 BLOCK 并附原因。这些是计划状态，不是实际观察，不得把此类报告当成已经执行。
 
-报告固定输出 `execution-report.md` 和 `execution-results.json`，提供上下文时另输出 `test-data.json`。XLSX 来源始终输出 `writeback-plan.json`，包括源摘要、准确的结果/备注单元格、回填值、所需行高及原筛选/冻结/验证等核对项。
+报告固定输出 `execution-report.md` 和 `execution-results.json`，有计划时另输出 `assessment.json` 与 `assessment.md`，提供上下文时另输出 `test-data.json`。XLSX 来源始终输出 `writeback-plan.json`，包括源摘要、准确的结果/备注单元格、回填值、所需行高及原筛选/冻结/验证等核对项。报告保留移交与阻塞在总量中，不以缩小分母提高通过率。
+
+旧版 manifest 未带 `requires_assessment` 时仍可回读历史事件；报告会说明未记录执行前分析。续跑新任务应按当前流程建立关联的新 run，不能借历史兼容跳过本轮分析或补写不存在的历史计划。
 
 - `--workbook-mode plan`：报告与计划生成，执行工作簿仍为 pending。按当前宿主规定的表格工具读取原件并应用计划，完成原生特性对比、重新打开和视觉检查后交付 Excel；不能用改脚本/monkeypatch 伪装成另一条导出路径。
 - `--workbook-mode copy`（CLI 兼容默认）：适用于当前宿主允许使用该内置写入器的简单 `.xlsx`，用 `openpyxl` 输出 `executed-cases.xlsx`。保留原 sheet 和行列，回填选中步骤，备注只用证据文件名/报告引用，按正文换行调整受影响行高和备注列宽。其他样式、验证、冻结和筛选仍需复核，不声称复杂 Excel 对象完全保真。

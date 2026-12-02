@@ -23,6 +23,8 @@ class ExecutionRecordsTests(unittest.TestCase):
         self.manifest_path = self.root / 'manifest.json'
         self.prepare(self.source, self.manifest_path)
         self.manifest = records.read_json(self.manifest_path)
+        self.assessment_path = self.root / 'assessment.json'
+        self.make_assessment()
         self.events = self.root / 'events.jsonl'
         self.batch = self.root / '本批观察.json'
         self.evidence = self.root / '观察证据.txt'
@@ -30,6 +32,19 @@ class ExecutionRecordsTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def make_assessment(self, items=None):
+        if items is None:
+            items = [{'case_id': c['id'], 'steps': [s['number'] for s in c['steps']],
+                      'decision': 'execute', 'route': 'web_ui',
+                      'reason': '合成页面交互验证目标', 'basis': '合成用例及测试页面说明'}
+                     for c in self.manifest['cases']]
+        self.assessment = records.normalize_assessment({'schema_version': 1, 'run_id': 'fixture-run',
+                                                       'items': items}, self.manifest)
+        records.write_json(self.assessment_path, self.assessment)
+
+    def load_events(self):
+        return records.load_events(self.events, self.manifest, self.assessment)
 
     def prepare(self, source, output, **kwargs):
         args = dict(source=str(source), out=str(output), base_url='https://test.example.com',
@@ -50,11 +65,13 @@ class ExecutionRecordsTests(unittest.TestCase):
     def append(self, events):
         records.write_json(self.batch, events)
         return records.append_events(argparse.Namespace(manifest=str(self.manifest_path),
-                                    events=str(self.events), input=str(self.batch)))
+                                    events=str(self.events), input=str(self.batch),
+                                    assessment=str(self.assessment_path) if self.assessment_path else None))
 
     def report(self, **kwargs):
         args = dict(manifest=str(self.manifest_path), events=str(self.events) if self.events.exists() else None,
-                    out_dir=str(self.root/'report'), context=None, workbook_mode='copy', bundle=False)
+                    out_dir=str(self.root/'report'), context=None, workbook_mode='copy', bundle=False,
+                    assessment=str(self.assessment_path) if self.assessment_path else None)
         args.update(kwargs)
         return records.report(argparse.Namespace(**args))
 
@@ -87,11 +104,12 @@ class ExecutionRecordsTests(unittest.TestCase):
         source=self.workbook();manifest=self.root/'xlsx-manifest.json'
         self.prepare(source,manifest)
         self.source=source;self.manifest_path=manifest;self.manifest=records.read_json(manifest)
+        self.make_assessment()
 
     def test_utf8_append_and_readback(self):
         self.append([self.event()])
         self.assertIn('合成观察'.encode('utf-8'), self.events.read_bytes())
-        loaded=records.load_events(self.events,self.manifest)
+        loaded=self.load_events()
         self.assertEqual(loaded[0]['actual'],'合成观察：列表已显示对应记录')
         self.assertEqual(loaded[0]['evidence'],[str(self.evidence)])
 
@@ -122,11 +140,12 @@ class ExecutionRecordsTests(unittest.TestCase):
     def test_no_judgment_without_expected_result(self):
         changed=copy.deepcopy(self.manifest);changed['cases'][0]['steps'][0]['expected']=''
         records.write_json(self.manifest_path,changed)
+        self.manifest=changed;self.make_assessment()
         with self.assertRaisesRegex(ValueError,'missing expected'):self.append(self.event())
 
     def test_partial_retest_does_not_inherit_old_pass(self):
         self.append([self.event(),self.event(step=2,status='FAIL'),self.event(attempt=2)])
-        current=records.current_results(self.manifest,records.load_events(self.events,self.manifest))[0]
+        current=records.current_results(self.manifest,self.load_events(),self.assessment)[0]
         self.assertEqual(current['status'],'NOT RUN')
         self.assertTrue(current['had_prior_failure'])
         self.assertEqual(current['steps'][1]['status'],'NOT RUN')
@@ -156,10 +175,15 @@ class ExecutionRecordsTests(unittest.TestCase):
         self.assertEqual(result['failure_groups'],1);self.assertEqual(result['cases']['FAIL'],2)
 
     def test_context_data_and_retention_appear_in_report(self):
-        result=self.report(context=str(self.context()))
+        context=self.context()
+        value=records.read_json(context)
+        value['data'][0]['creation_entry']='API：POST /test-records'
+        records.write_json(context,value)
+        result=self.report(context=str(context))
         report=Path(result['output'])
         body=(report/'execution-report.md').read_text(encoding='utf-8')
         self.assertIn('保留供人工核对',body);self.assertIn('场景A/样本',body);self.assertIn('另一管理系统',body)
+        self.assertIn('API：POST /test-records',body)
         self.assertTrue((report/'test-data.json').is_file())
 
     def test_wrong_run_or_private_context_is_refused(self):
@@ -228,8 +252,136 @@ class ExecutionRecordsTests(unittest.TestCase):
         source=self.workbook();wb=load_workbook(source);wb['测试用例']['H3']='=1+1';wb.save(source);wb.close()
         manifest=self.root/'formula-manifest.json';self.prepare(source,manifest)
         self.manifest_path=manifest
+        self.manifest=records.read_json(manifest);self.make_assessment()
         with self.assertRaisesRegex(ValueError,'formula/merged'):self.report(workbook_mode='plan')
         self.assertFalse((self.root/'report').exists())
+
+    def test_new_run_requires_assessment_before_events_or_report(self):
+        self.assessment_path=None
+        with self.assertRaisesRegex(ValueError,'require --assessment'):self.append(self.event())
+        with self.assertRaisesRegex(ValueError,'require --assessment'):self.report()
+        self.assertFalse(self.events.exists());self.assertFalse((self.root/'report').exists())
+
+    def test_assess_writes_bound_plan_without_events(self):
+        draft=self.root/'draft.json';output=self.root/'new-plan.json'
+        records.write_json(draft,{'schema_version':1,'run_id':'fixture-run','items':self.assessment['items']})
+        result=records.assess(argparse.Namespace(manifest=str(self.manifest_path),input=str(draft),out=str(output)))
+        self.assertEqual(result['overall'],'execute')
+        self.assertEqual(result['steps'],4)
+        self.assertTrue(output.with_suffix('.md').is_file())
+        self.assertEqual(records.load_assessment(output,self.manifest),records.read_json(output))
+        self.assertFalse(self.events.exists())
+
+    def test_assessment_requires_complete_unique_step_coverage(self):
+        items=copy.deepcopy(self.assessment['items'])
+        with self.assertRaisesRegex(ValueError,'every selected step'):
+            self.make_assessment(items[:1])
+        with self.assertRaisesRegex(ValueError,'Duplicate assessment'):
+            self.make_assessment([*items,items[0]])
+
+    def test_assessment_rejects_unknown_steps_and_routes(self):
+        for change,expected in (({'steps':[9]},'Unknown assessment'),
+                                ({'route':'engineering'},'decision/route')):
+            items=copy.deepcopy(self.assessment['items']);items[0].update(change)
+            with self.assertRaisesRegex(ValueError,expected):self.make_assessment(items)
+
+    def test_referral_needs_owner_reason_and_next_action(self):
+        items=copy.deepcopy(self.assessment['items'])
+        items[0].update(decision='refer',route='engineering')
+        with self.assertRaisesRegex(ValueError,'recommended_owner'):self.make_assessment(items)
+        items[0]['recommended_owner']='研发'
+        with self.assertRaisesRegex(ValueError,'next_action'):self.make_assessment(items)
+
+    def test_assessment_is_bound_to_manifest(self):
+        value=records.read_json(self.manifest_path);value['cases'][0]['title']='另一个验证目标'
+        records.write_json(self.manifest_path,value)
+        with self.assertRaisesRegex(ValueError,'does not match'):self.append(self.event())
+
+    def test_api_event_requires_api_observation_without_ui_requirement(self):
+        items=copy.deepcopy(self.assessment['items']);items[0]['route']='api';self.make_assessment(items)
+        self.append(self.event(method='api',api_observed=True,ui_observed=False,
+                               actual='合成API断言：status=200，业务码OK，对象ID匹配'))
+        result=self.report()
+        self.assertEqual(result['executed_methods'],{'api':1})
+        output=records.read_json(self.root/'report/execution-results.json')
+        self.assertEqual(output['cases'][0]['steps'][0]['method'],'api')
+
+    def test_api_observation_flag_is_not_inferred_from_ui_or_status(self):
+        items=copy.deepcopy(self.assessment['items']);items[0]['route']='api';self.make_assessment(items)
+        with self.assertRaisesRegex(ValueError,'API observation'):
+            self.append(self.event(method='api',api_observed=False,ui_observed=True))
+
+    def test_api_cannot_replace_planned_ui_test(self):
+        with self.assertRaisesRegex(ValueError,'does not match assessment'):
+            self.append(self.event(method='api',api_observed=True))
+
+    def test_hybrid_event_needs_both_observation_flags(self):
+        items=copy.deepcopy(self.assessment['items']);items[0]['route']='hybrid';self.make_assessment(items)
+        with self.assertRaisesRegex(ValueError,'API observation'):
+            self.append(self.event(method='hybrid',api_observed=False))
+        with self.assertRaisesRegex(ValueError,'UI observation'):
+            self.append(self.event(method='hybrid',api_observed=True,ui_observed=False))
+        self.append(self.event(method='hybrid',api_observed=True,ui_observed=True))
+        self.assertEqual(self.load_events()[0]['method'],'hybrid')
+
+    def test_referred_steps_cannot_be_recorded_as_pass_or_fail(self):
+        items=copy.deepcopy(self.assessment['items'])
+        items[0].update(decision='refer',route='engineering',recommended_owner='研发',next_action='隔离数据集核对事务回滚')
+        self.make_assessment(items)
+        for status in ('PASS','FAIL','BLOCK'):
+            with self.assertRaisesRegex(ValueError,'must remain NOT RUN'):
+                self.append(self.event(status=status,method='none'))
+        self.append(self.event(status='NOT RUN',method='none'))
+        self.assertEqual(self.load_events()[0]['status'],'NOT RUN')
+
+    def test_all_referrals_report_not_recommended_and_no_execution(self):
+        items=copy.deepcopy(self.assessment['items'])
+        for item in items:
+            item.update(decision='refer',route='manual',recommended_owner='人工测试',next_action='真实设备验收并记录结果')
+        self.make_assessment(items)
+        self.assertEqual(self.assessment['overall'],'not_recommended')
+        result=self.report()
+        self.assertEqual(result['referred_steps'],4)
+        self.assertEqual(result['cases']['NOT RUN'],2)
+        self.assertEqual(result['executed_methods'],{})
+        self.assertEqual(result['pass_rate'],'N/A')
+        self.assertFalse(self.events.exists())
+
+    def test_mixed_scope_continues_api_and_preserves_blocked_and_referred(self):
+        def item(case,steps,decision,route,**extra):
+            return dict(case_id=case,steps=steps,decision=decision,route=route,
+                        reason='合成分析依据对应验证对象',basis='合成用例',**extra)
+        self.make_assessment([item('TC-001',[1,2],'execute','api'),
+                              item('TC-002',[1],'refer','product',recommended_owner='产品',next_action='明确验收口径'),
+                              item('TC-002',[2],'blocked','web_ui',recommended_owner='环境负责人',next_action='提供可用测试账号')])
+        self.assertEqual(self.assessment['overall'],'partial')
+        self.append([self.event(step=n,method='api',api_observed=True,ui_observed=False) for n in (1,2)])
+        result=self.report()
+        self.assertEqual(result['cases'],{'PASS':1,'FAIL':0,'BLOCK':1,'NOT RUN':0})
+        self.assertEqual(result['steps'],{'PASS':2,'FAIL':0,'BLOCK':1,'NOT RUN':1})
+        self.assertEqual((result['referred_steps'],result['assessment_blocked_steps']),(1,1))
+        self.assertEqual(result['completion_rate'],'50.0%')
+        body=(self.root/'report/execution-report.md').read_text(encoding='utf-8')
+        self.assertIn('产品',body);self.assertIn('环境负责人',body);self.assertIn('partial',body)
+
+    def test_blocked_assessment_cannot_be_passed_without_reassessment(self):
+        items=copy.deepcopy(self.assessment['items'])
+        for item in items:
+            item.update(decision='blocked',route='api',recommended_owner='接口负责人',next_action='提供认证条件')
+        self.make_assessment(items)
+        self.assertEqual(self.assessment['overall'],'blocked')
+        with self.assertRaisesRegex(ValueError,'cannot be judged'):
+            self.append(self.event(method='api',api_observed=True))
+        self.assertEqual(self.report()['cases']['BLOCK'],2)
+
+    def test_legacy_run_remains_readable_without_invented_assessment(self):
+        self.manifest.pop('requires_assessment');records.write_json(self.manifest_path,self.manifest)
+        self.assessment_path=None
+        self.append(self.event())
+        result=self.report()
+        self.assertEqual(result['executed_methods'],{'web_ui':1})
+        output=records.read_json(self.root/'report/execution-results.json')
+        self.assertIsNone(output['assessment'])
 
 
 if __name__=='__main__':
