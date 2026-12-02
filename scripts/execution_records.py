@@ -965,10 +965,14 @@ def build_resume_plan(manifest, assessment, states, events):
     state_map = {(item['case_id'], item['step']): item for item in states}
     event_map = {(item['case_id'], item['step'], item['attempt']): item for item in events}
     latest_events = {}
+    case_attempts = {}
+    for item in states:
+        case_attempts[item['case_id']] = max(case_attempts.get(item['case_id'], 0), item['attempt'])
     for event in events:
         key = (event['case_id'], event['step'])
         if key not in latest_events or event['attempt'] > latest_events[key]['attempt']:
             latest_events[key] = event
+        case_attempts[event['case_id']] = max(case_attempts.get(event['case_id'], 0), event['attempt'])
     planned = {(item['case_id'], number): item
                for item in assessment['items'] for number in item['steps']} if assessment else {}
     rows = []
@@ -977,9 +981,20 @@ def build_resume_plan(manifest, assessment, states, events):
             key = (case['id'], step['number'])
             state = state_map.get(key)
             event = event_map.get((case['id'], step['number'], state['attempt'])) if state else None
+            latest_event = latest_events.get(key)
             plan = planned.get(key)
             decision = plan['decision'] if plan else 'unassessed'
-            if state is None and key in latest_events:
+            case_attempt = case_attempts.get(case['id'], 0)
+            if latest_event and latest_event['attempt'] == case_attempt and (state is None or state['attempt'] < case_attempt):
+                event = latest_event
+                lifecycle, action = 'UNTRACKED', 'REVIEW_UNTRACKED_EVENT'
+            elif case_attempt and (state is None or state['attempt'] < case_attempt):
+                if state and state['state'] not in ('OBSERVATION_RECORDED', 'BLOCKED', 'NOT RUN'):
+                    lifecycle, action = 'PRIOR_ATTEMPT_OPEN', 'RESOLVE_PRIOR_ATTEMPT_BEFORE_CASE_RETEST'
+                else:
+                    lifecycle, action = 'NOT RUN IN CURRENT CASE ATTEMPT', 'RECORD_NOT_RUN_FOR_CURRENT_CASE_ATTEMPT'
+                event = None
+            elif state is None and key in latest_events:
                 event = latest_events[key]
                 action, lifecycle = 'REVIEW_UNTRACKED_EVENT', 'UNTRACKED'
             elif state is None and decision == 'execute':
