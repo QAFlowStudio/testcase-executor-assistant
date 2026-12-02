@@ -132,6 +132,67 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason):
         lock.unlink(missing_ok=True)
 
 
+
+def reconcile_event_journal(path, run_id, events):
+    """Reconcile lifecycle states against an already validated observation journal.
+
+    A matching durable event closes RUNNING/RECONCILING. Missing events after an
+    interrupted RUNNING/RECONCILING attempt become OUTCOME_UNKNOWN, never a retry.
+    """
+    require(isinstance(events, list), "Validated events must be a list")
+    ledger = _load(Path(path), run_id)
+    event_keys = set()
+    for event in events:
+        require(isinstance(event, dict) and event.get("run_id") == run_id,
+                "Reconciliation received an event for another run")
+        key = (event.get("case_id"), event.get("step"), event.get("attempt"))
+        require(isinstance(key[0], str) and type(key[1]) is int and type(key[2]) is int,
+                "Reconciliation received an invalid event identity")
+        event_keys.add(key)
+    latest = {}
+    known = set()
+    for item in ledger["transitions"]:
+        key = (item["case_id"], item["step"], item["attempt"])
+        known.add(key)
+        latest[(key[0], key[1])] = (key, item["state"])
+    changes, warnings = [], []
+    for (case_id, step), (key, state) in sorted(latest.items()):
+        has_event = key in event_keys
+        if has_event:
+            if state == "RUNNING":
+                changes.append(transition(
+                    path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
+                    state="OBSERVATION_RECORDED",
+                    reason="event_recorded: validated matching event recovered from durable journal"))
+            elif state == "RECONCILING":
+                changes.append(transition(
+                    path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
+                    state="OBSERVATION_RECORDED",
+                    reason="verified_and_recorded: validated matching event recovered from durable journal"))
+            elif state == "OBSERVATION_RECORDED":
+                pass
+            else:
+                raise ValueError(
+                    f"Lifecycle/event conflict for {case_id} step {step} attempt {key[2]}: "
+                    f"state {state} already terminal or not started but event exists")
+        else:
+            if state in ("RUNNING", "RECONCILING"):
+                changes.append(transition(
+                    path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
+                    state="OUTCOME_UNKNOWN",
+                    reason="crash_recovery: no matching durable observation; side-effect outcome must be reconciled"))
+            elif state == "OBSERVATION_RECORDED":
+                raise ValueError(
+                    f"Lifecycle/event conflict: OBSERVATION_RECORDED has no event for "
+                    f"{case_id} step {step} attempt {key[2]}")
+    orphan_events = sorted(event_keys - known)
+    if orphan_events:
+        warnings.append({"untracked_events": [
+            {"case_id": cid, "step": step, "attempt": attempt}
+            for cid, step, attempt in orphan_events]})
+    return {"changes": changes, "warnings": warnings,
+            "current": current_states(path, run_id)}
+
 def current_states(path, run_id):
     """Return only the latest attempt for each case/step; full history remains in the ledger."""
     ledger = _load(Path(path), run_id)
