@@ -557,21 +557,35 @@ def aggregate(statuses):
     return "PASS" if statuses and all(s == "PASS" for s in statuses) else "NOT RUN"
 
 
-def current_results(manifest, events, assessment=None):
+def current_results(manifest, events, assessment=None, lifecycle_states=None):
     planned = {(i["case_id"], s): i for i in assessment["items"] for s in i["steps"]} if assessment else {}
+    lifecycle_states = lifecycle_states or []
+    lifecycle = {(item["case_id"], item["step"]): item for item in lifecycle_states}
     results = []
     for case in manifest["cases"]:
         history = [e for e in events if e["case_id"] == case["id"]]
-        attempt = max((e["attempt"] for e in history), default=1)
+        lifecycle_attempts = [item["attempt"] for item in lifecycle_states if item["case_id"] == case["id"]]
+        attempt = max([e["attempt"] for e in history] + lifecycle_attempts, default=1)
         latest = {e["step"]: e for e in history if e["attempt"] == attempt}
         steps = []
         for step in case["steps"]:
             event = latest.get(step["number"])
+            lifecycle_item = lifecycle.get((case["id"], step["number"]))
+            lifecycle_state = (lifecycle_item["state"] if lifecycle_item and lifecycle_item["attempt"] == attempt
+                               else "NOT RUN IN CURRENT CASE ATTEMPT" if lifecycle_item else "UNTRACKED") if lifecycle_states else None
             steps.append({**step, "status": event["status"] if event else "NOT RUN",
-                          "actual": event["actual"] if event else "本 attempt 无执行记录",
+                          "actual": event["actual"] if event else
+                          ("执行过程状态：" + lifecycle_state if lifecycle_state else "本 attempt 无执行记录"),
                           "evidence": event.get("evidence", []) if event else [],
-                          "reason": event.get("reason", "") if event else "未执行"})
+                          "reason": event.get("reason", "") if event else
+                          ("执行过程状态：" + lifecycle_state if lifecycle_state else "未执行")})
             steps[-1]["method"] = event.get("method", "web_ui") if event else "none"
+            if lifecycle_state is not None:
+                steps[-1]["execution_state"] = lifecycle_state
+                if lifecycle_item:
+                    steps[-1]["execution_attempt"] = lifecycle_item["attempt"]
+                    if lifecycle_item.get("plan_digest"):
+                        steps[-1]["lifecycle_plan_digest"] = lifecycle_item["plan_digest"]
             item = planned.get((case["id"], step["number"]))
             if item:
                 steps[-1]["assessment"] = item
@@ -587,6 +601,7 @@ def current_results(manifest, events, assessment=None):
                     bound = next(p for p in [*assessment.get('history', []), assessment] if p.get('plan_digest') == event['plan_digest'])
                     steps[-1]['assessment'] = next(i for i in bound['items'] if i['case_id'] == case['id'] and step['number'] in i['steps'])
         results.append({**case, "attempt": attempt, "steps": steps,
+                        "execution_state": "tracked" if lifecycle_states else "not_tracked",
                         "status": aggregate([s["status"] for s in steps]),
                         "history": history,
                         "had_prior_failure": any(e["status"] == "FAIL" and e["attempt"] < attempt
