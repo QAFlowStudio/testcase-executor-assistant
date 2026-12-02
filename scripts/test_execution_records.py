@@ -707,6 +707,12 @@ class ExecutionRecordsTests(unittest.TestCase):
             with self.subTest(path=str(path)):
                 with self.assertRaisesRegex(ValueError, "must be distinct"):
                     records.ensure_distinct_lifecycle_paths(path, self.manifest)
+        # The ledger's own lock file must not alias another protected input.
+        colliding_lock = Path(str(self.events) + ".lock")
+        with self.assertRaisesRegex(ValueError, "lock paths"):
+            records.ensure_distinct_lifecycle_paths(colliding_lock, self.manifest,
+                                                    self.manifest_path, self.assessment_path,
+                                                    self.events)
 
 
 
