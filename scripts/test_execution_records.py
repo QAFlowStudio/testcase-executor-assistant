@@ -121,7 +121,7 @@ class ExecutionRecordsTests(unittest.TestCase):
         body = (self.root / 'report/execution-report.html').read_text(encoding='utf-8')
         self.assertIn('执行过程状态', body)
         self.assertIn('OBSERVATION_RECORDED', body)
-        self.assertIn('execution lifecycle', body.lower())
+        self.assertIn('执行生命周期', body)
 
     def test_final_validation_rejects_unresolved_lifecycle_attempt(self):
         ledger = self.root / 'final-lifecycle.json'
