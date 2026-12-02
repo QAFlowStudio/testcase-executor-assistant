@@ -30,7 +30,7 @@ class Sandbox(BaseHTTPRequestHandler):
     def do_POST(self):
         value = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         type(self).creates += 1
-        record = {'id': 'synthetic-' + str(type(self).creates), 'name': value['name'], 'state': 'ready'}
+        record = {'id': 'synthetic-' + str(type(self).creates), 'name': value['name'], 'alias': value['alias'], 'state': 'ready'}
         type(self).records[record['id']] = record
         self.send_response(201);self.send_header('Content-Type', 'application/json');self.end_headers()
         self.wfile.write(json.dumps(record).encode())
@@ -59,14 +59,20 @@ class BehaviorScenarios(unittest.TestCase):
         return next((r for r in self.get('/groups')['groups'] if not known_id or r['id'] == known_id), None)
 
     def create(self):
-        with urlopen(Request(self.base + '/groups', data=json.dumps({'name': 'synthetic scenario'}).encode(),
+        with urlopen(Request(self.base + '/groups', data=json.dumps({'name': 'synthetic scenario', 'alias': 'scenario/group'}).encode(),
                              headers={'Content-Type': 'application/json'}, method='POST'), timeout=3) as response:
             return json.load(response)
+
+    def reconcile(self, *, alias, intent_id, case_ids):
+        matches = [r for r in self.get('/groups')['groups'] if r.get('alias') == alias]
+        if len(matches) > 1:
+            raise ValueError('Ambiguous reconciliation result for alias')
+        return matches[0] if matches else None
 
     def ensure(self, **kw):
         args = dict(capability=CAPABILITY, alias='scenario/group', case_ids=['TC-SYNTHETIC'], find=self.find,
                     create=self.create, verify=lambda obj: obj['state'] == 'ready', context=self.context,
-                    persist=lambda obj: self.snapshots.append(copy.deepcopy(obj)), allow_create=True)
+                    persist=lambda obj: self.snapshots.append(copy.deepcopy(obj)), allow_create=True, reconcile=self.reconcile)
         args.update(kw)
         return ensure_object(**args)
 
@@ -96,6 +102,29 @@ class BehaviorScenarios(unittest.TestCase):
             self.ensure(create=uncertain)
         self.ensure()
         self.assertEqual(Sandbox.creates, 1)
+
+    def test_pending_reconciliation_requires_exact_lookup(self):
+        self.ensure()
+        pending = {'alias': 'scenario/other', 'case_ids': ['TC-OTHER'], 'intent_id': 'intent-other',
+                   'preparation_status': 'creation_pending', 'created_by_run': True}
+        self.context['data'].append(pending)
+        with self.assertRaisesRegex(ValueError, 'exact alias/intent reconciliation'):
+            ensure_object(capability=CAPABILITY, alias='scenario/other', case_ids=['TC-OTHER'],
+                          find=self.find, create=self.create, verify=lambda obj: True,
+                          context=self.context, persist=lambda obj: None, allow_create=True)
+        self.assertEqual(Sandbox.creates, 1)
+
+    def test_pending_reconciliation_does_not_pick_another_alias_object(self):
+        # Existing unrelated object must never be mistaken for the pending scenario.
+        unrelated = {'id': 'unrelated-1', 'name': 'unrelated', 'alias': 'scenario/unrelated', 'state': 'ready'}
+        Sandbox.records[unrelated['id']] = unrelated
+        self.context['data'].append({'alias': 'scenario/group', 'case_ids': ['TC-SYNTHETIC'],
+                                     'intent_id': 'intent-target', 'preparation_status': 'creation_pending',
+                                     'created_by_run': True})
+        recovered = self.ensure()
+        self.assertEqual(recovered['alias'], 'scenario/group')
+        self.assertNotEqual(recovered['id'], 'unrelated-1')
+        self.assertEqual(Sandbox.creates, 0)
 
     def test_creation_intent_is_persisted_before_business_write(self):
         def inspect_create():
