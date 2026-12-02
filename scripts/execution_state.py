@@ -37,14 +37,18 @@ def _load(path, run_id):
             "Execution state ledger schema/run_id mismatch")
     # Replay the full journal; a damaged or manually edited history is never silently repaired.
     current = {}
+    current_digests = {}
     for item in value["transitions"]:
         require(isinstance(item, dict), "Invalid execution state transition")
         key = (item.get("case_id"), item.get("step"), item.get("attempt"))
         require(isinstance(key[0], str) and key[0].strip() and type(key[1]) is int and key[1] > 0
                 and type(key[2]) is int and key[2] > 0, "Invalid execution state identity")
         state, reason, stamp = item.get("state"), item.get("reason"), item.get("changed_at")
+        plan_digest = item.get("plan_digest")
         require(state in STATES and isinstance(reason, str) and reason.strip()
-                and isinstance(stamp, str), "Invalid execution state transition fields")
+                and isinstance(stamp, str)
+                and (plan_digest is None or isinstance(plan_digest, str) and plan_digest.strip()),
+                "Invalid execution state transition fields")
         try:
             parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
             require(parsed.utcoffset() is not None, "Execution state timestamp needs timezone")
@@ -62,7 +66,10 @@ def _load(path, run_id):
             require(key[2] == expected_attempt and state == "PENDING",
                     "A new attempt must be the next sequential attempt and start PENDING")
             current[key] = state
+            current_digests[key] = plan_digest
         else:
+            require(plan_digest == current_digests.get(key),
+                    "Assessment plan_digest cannot change within an attempt")
             require(state in TRANSITIONS[prior], f"Illegal execution state transition: {prior} -> {state}")
             if prior == "RECONCILING" and state == "RUNNING":
                 require(reason.startswith(("confirmed_not_committed:", "idempotent_retry:")),
@@ -75,7 +82,7 @@ def _load(path, run_id):
     return value
 
 
-def transition(path, *, run_id, case_id, step, attempt, state, reason):
+def transition(path, *, run_id, case_id, step, attempt, state, reason, plan_digest=None):
     """Append one legal state transition under an exclusive writer lock."""
     path = Path(path).resolve()
     require(isinstance(run_id, str) and run_id.strip() and isinstance(case_id, str) and case_id.strip(),
@@ -84,6 +91,8 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason):
             "step and attempt must be positive integers")
     require(state in STATES and isinstance(reason, str) and reason.strip(),
             "state and nonempty reason are required")
+    require(plan_digest is None or isinstance(plan_digest, str) and plan_digest.strip(),
+            "plan_digest must be a nonempty string when supplied")
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = path.with_name(path.name + ".lock")
     descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -97,8 +106,11 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason):
         ledger = _load(path, run_id)
         key = (case_id, step, attempt)
         current = {}
+        current_digests = {}
         for item in ledger["transitions"]:
-            current[(item["case_id"], item["step"], item["attempt"])] = item["state"]
+            key = (item["case_id"], item["step"], item["attempt"])
+            current[key] = item["state"]
+            current_digests[key] = item.get("plan_digest")
         prior = current.get(key)
         if prior is None:
             previous = [a for cid, number, a in current if (cid, number) == (case_id, step)]
@@ -110,6 +122,8 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason):
                         "Cannot start a new attempt until the previous attempt is terminal")
             require(state == "PENDING", "A new attempt must start PENDING")
         else:
+            require(plan_digest == current_digests.get(key),
+                    "Assessment plan_digest cannot change within an attempt")
             require(state in TRANSITIONS[prior],
                     f"Illegal execution state transition: {prior} -> {state}")
             if prior == "RECONCILING" and state == "RUNNING":
@@ -119,10 +133,13 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason):
                 required_prefix = "verified_and_recorded:" if prior == "RECONCILING" else "event_recorded:"
                 require(reason.strip().startswith(required_prefix),
                         f"OBSERVATION_RECORDED requires reason prefix {required_prefix}")
-        ledger["transitions"].append({
+        entry = {
             "case_id": case_id, "step": step, "attempt": attempt,
             "state": state, "reason": reason.strip(), "changed_at": _now(),
-        })
+        }
+        if plan_digest is not None:
+            entry["plan_digest"] = plan_digest
+        ledger["transitions"].append(entry)
         atomic_write_text(path, json.dumps(ledger, ensure_ascii=False, indent=2) + "\n")
         return {"ledger": str(path), "case_id": case_id, "step": step,
                 "attempt": attempt, "previous": prior, "state": state}
@@ -150,30 +167,41 @@ def reconcile_event_journal(path, run_id, events):
                 "Reconciliation received an invalid event identity")
         event_keys.add(key)
     latest = {}
+    latest_digests = {}
     known = set()
     for item in ledger["transitions"]:
         key = (item["case_id"], item["step"], item["attempt"])
         known.add(key)
         latest[(key[0], key[1])] = (key, item["state"])
+        latest_digests[key] = item.get("plan_digest")
     changes, warnings = [], []
     for (case_id, step), (key, state) in sorted(latest.items()):
         has_event = key in event_keys
+        matching_event = next((event for event in events
+                               if (event["case_id"], event["step"], event["attempt"]) == key), None)
         if has_event:
+            recorded_digest = latest_digests.get(key)
+            if recorded_digest is not None:
+                require(matching_event.get("plan_digest") == recorded_digest,
+                        f"Lifecycle/event plan_digest conflict for {case_id} step {step} attempt {key[2]}")
             if state == "RUNNING":
                 changes.append(transition(
                     path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
                     state="OBSERVATION_RECORDED",
-                    reason="event_recorded: validated matching event recovered from durable journal"))
+                    reason="event_recorded: validated matching event recovered from durable journal",
+                    plan_digest=latest_digests.get(key)))
             elif state == "RECONCILING":
                 changes.append(transition(
                     path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
                     state="OBSERVATION_RECORDED",
-                    reason="verified_and_recorded: validated matching event recovered from durable journal"))
+                    reason="verified_and_recorded: validated matching event recovered from durable journal",
+                    plan_digest=latest_digests.get(key)))
             elif state == "OUTCOME_UNKNOWN":
                 changes.append(transition(
                     path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
                     state="RECONCILING",
-                    reason="reconciliation_started: matching durable event found during crash recovery"))
+                    reason="reconciliation_started: matching durable event found during crash recovery",
+                    plan_digest=latest_digests.get(key)))
                 changes.append(transition(
                     path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
                     state="OBSERVATION_RECORDED",
@@ -189,7 +217,8 @@ def reconcile_event_journal(path, run_id, events):
                 changes.append(transition(
                     path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
                     state="OUTCOME_UNKNOWN",
-                    reason="crash_recovery: no matching durable observation; side-effect outcome must be reconciled"))
+                    reason="crash_recovery: no matching durable observation; side-effect outcome must be reconciled",
+                    plan_digest=latest_digests.get(key)))
             elif state == "OBSERVATION_RECORDED":
                 raise ValueError(
                     f"Lifecycle/event conflict: OBSERVATION_RECORDED has no event for "
@@ -211,5 +240,6 @@ def current_states(path, run_id):
         prior = current.get(key)
         if prior is None or item["attempt"] >= prior["attempt"]:
             current[key] = {"case_id": key[0], "step": key[1],
-                            "attempt": item["attempt"], "state": item["state"]}
+                            "attempt": item["attempt"], "state": item["state"],
+                            **({"plan_digest": item["plan_digest"]} if item.get("plan_digest") else {})}
     return [current[key] for key in sorted(current)]
