@@ -1,14 +1,31 @@
 """Local helper regression fixtures. Synthetic events are not browser executions."""
 import argparse
+import base64
 import copy
 import json
 import tempfile
 import unittest
 import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
 import execution_records as records
+
+
+class CaseStates(HTMLParser):
+    def __init__(self, body):
+        super().__init__()
+        self.states = []
+        self.hrefs = []
+        self.feed(body)
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == 'details' and values.get('class') == 'case':
+            self.states.append(values['data-status'])
+        if tag == 'a' and 'href' in values:
+            self.hrefs.append(values['href'])
 
 
 class ExecutionRecordsTests(unittest.TestCase):
@@ -227,6 +244,8 @@ class ExecutionRecordsTests(unittest.TestCase):
 
     def test_bundle_collects_only_referenced_evidence_with_portable_links(self):
         (self.root/'unrelated-private.txt').write_text('not evidence')
+        self.evidence=self.root/'synthetic-evidence.txt'
+        self.evidence.write_text('SYNTHETIC fixture; not a browser execution.',encoding='utf-8')
         self.append(self.event());result=self.report(bundle=True)
         with zipfile.ZipFile(result['bundle']) as archive:
             self.assertTrue(any(n.startswith('evidence/') for n in archive.namelist()))
@@ -235,6 +254,10 @@ class ExecutionRecordsTests(unittest.TestCase):
             link=data['cases'][0]['steps'][0]['evidence'][0]
             self.assertIn(link,archive.namelist())
             self.assertIn(link,archive.read('execution-report.md').decode('utf-8'))
+            html=archive.read('execution-report.html').decode('utf-8')
+            self.assertIn(link,CaseStates(html).hrefs)
+            self.assertFalse(any(href.startswith('file:') for href in CaseStates(html).hrefs))
+            self.assertNotIn(self.evidence.as_uri(),html)
 
     def test_source_change_blocks_append_and_report(self):
         self.source.write_text('{}',encoding='utf-8')
@@ -382,6 +405,41 @@ class ExecutionRecordsTests(unittest.TestCase):
         self.assertEqual(result['executed_methods'],{'web_ui':1})
         output=records.read_json(self.root/'report/execution-results.json')
         self.assertIsNone(output['assessment'])
+
+    def test_html_preserves_original_titles_and_escapes_observed_markup(self):
+        hostile='<img src="invalid" onerror="alert(1)">'
+        self.append(self.event(actual=hostile));self.report()
+        body=(self.root/'report/execution-report.html').read_text(encoding='utf-8')
+        self.assertIn('TC-001 示例1',body)
+        self.assertIn('TC-002 示例2',body)
+        self.assertNotIn(hostile,body)
+        self.assertIn('&lt;img',body)
+        self.assertEqual(CaseStates(body).states,['NOT RUN','NOT RUN'])
+
+    def test_html_contains_all_cases_and_n_a_when_nothing_was_executed(self):
+        self.report()
+        body=(self.root/'report/execution-report.html').read_text(encoding='utf-8')
+        self.assertEqual(CaseStates(body).states,['NOT RUN','NOT RUN'])
+        self.assertIn('N/A',body)
+        self.assertFalse(self.events.exists())
+
+    def test_html_embeds_only_referenced_local_png_without_external_asset_dependency(self):
+        png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=')
+        image=self.root/'synthetic.png';image.write_bytes(png)
+        self.append(self.event(evidence=[image.name]));self.report()
+        body=(self.root/'report/execution-report.html').read_text(encoding='utf-8')
+        self.assertIn('data:image/png;base64,'+base64.b64encode(png).decode(),body)
+        self.assertNotIn('<script src=',body)
+        self.assertNotIn('<link ',body)
+
+    def test_html_uses_latest_attempt_and_keeps_prior_failure_observations(self):
+        self.append([self.event(status='FAIL',actual='synthetic original failure'),
+                     self.event(step=2),self.event(attempt=2,actual='synthetic retest passed')])
+        self.report()
+        body=(self.root/'report/execution-report.html').read_text(encoding='utf-8')
+        self.assertEqual(CaseStates(body).states,['NOT RUN','NOT RUN'])
+        self.assertIn('synthetic original failure',body)
+        self.assertIn('synthetic retest passed',body)
 
 
 if __name__=='__main__':

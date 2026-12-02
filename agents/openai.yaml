@@ -1,4 +1,4 @@
 interface:
   display_name: "Web UI 与 API 用例执行助手"
-  short_description: "先分析是否适合执行，再做 Web UI/API 验证；不适合时给出研发、产品或人工建议"
-  default_prompt: "请使用 $testcase-executor-assistant，先分析任务是否适合 Web UI/API 测试；适合的范围继续实测、回填并报告，不适合的范围说明依据并建议研发、产品自测或人工介入。"
+  short_description: "由 AI 判断并组合 UI/API 充分执行用例，复用前置脚本，输出便于人工评估质量的报告"
+  default_prompt: "请使用 $testcase-executor-assistant，先熟悉项目并判断执行方式，复用前置数据脚本，通过 UI/API 配合充分执行用例，交付按原编号和标题展示的 HTML 质量报告，并明确未测范围与剩余风险。"

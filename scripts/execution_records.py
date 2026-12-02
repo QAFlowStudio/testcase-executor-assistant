@@ -13,6 +13,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
+from html_report import render_html
 
 STATUSES = ("PASS", "FAIL", "BLOCK", "NOT RUN")
 EXECUTION_METHODS = ("web_ui", "api", "hybrid")
@@ -722,9 +723,10 @@ def bundle_report(output, events):
             if file == bundle or not file.is_file():
                 continue
             payload = file.read_bytes()
-            if file.suffix == ".md":
+            if file.suffix in (".md", ".html"):
                 value = payload.decode("utf-8")
                 for original, relative in paths.items():
+                    value = value.replace(Path(original).as_uri(), relative)
                     value = value.replace(Path(original).as_posix(), relative)
                 payload = value.encode("utf-8")
             elif file.name == "execution-results.json":
@@ -774,6 +776,8 @@ def report(args):
                     if xlsx and mode == "plan" else "")
         (output / "execution-report.md").write_text(render_report(manifest, results, stats, context, assessment) + delivery,
                                                     encoding="utf-8")
+        (output / "execution-report.html").write_text(render_html(read_json(output / "execution-results.json")),
+                                                      encoding="utf-8")
     finally:
         if wb:
             wb.close()

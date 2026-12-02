@@ -86,7 +86,7 @@ python "$executorSkill\scripts\execution_records.py" report --manifest '.\work\u
 
 输出目录需为新目录或空目录，避免覆盖旧运行。报告前再次核对源文件及 `--original-source` 的摘要；来源变更或丢失时拒绝沿用本轮结果。尚无事件时可以省略 `--events`；execute 与 refer 步骤显示 NOT RUN，计划中 blocked 的步骤显示 BLOCK 并附原因。这些是计划状态，不是实际观察，不得把此类报告当成已经执行。
 
-报告固定输出 `execution-report.md` 和 `execution-results.json`，有计划时另输出 `assessment.json` 与 `assessment.md`，提供上下文时另输出 `test-data.json`。XLSX 来源始终输出 `writeback-plan.json`，包括源摘要、准确的结果/备注单元格、回填值、所需行高及原筛选/冻结/验证等核对项。报告保留移交与阻塞在总量中，不以缩小分母提高通过率。
+报告固定输出 `execution-report.html`、`execution-report.md` 和 `execution-results.json`，有计划时另输出 `assessment.json` 与 `assessment.md`，提供上下文时另输出 `test-data.json`。HTML按“原用例编号 + 原标题”展示全部纳入用例，支持展开、搜索与状态筛选；不会重新执行业务。XLSX 来源始终输出 `writeback-plan.json`，包括源摘要、准确的结果/备注单元格、回填值、所需行高及原筛选/冻结/验证等核对项。报告保留移交与阻塞在总量中，不以缩小分母提高通过率。
 
 旧版 manifest 未带 `requires_assessment` 时仍可回读历史事件；报告会说明未记录执行前分析。续跑新任务应按当前流程建立关联的新 run，不能借历史兼容跳过本轮分析或补写不存在的历史计划。
 
