@@ -21,7 +21,7 @@ class ExecutionStateTests(unittest.TestCase):
 
     def test_normal_lifecycle_is_separate_from_business_verdict(self):
         for state in ("PENDING", "RUNNING", "OBSERVATION_RECORDED"):
-            self.move(state)
+            self.move(state, "event_recorded: synthetic event appended")
         self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"],
                          "OBSERVATION_RECORDED")
 
@@ -32,7 +32,7 @@ class ExecutionStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Illegal execution state transition"):
             self.move("OBSERVATION_RECORDED")
         self.move("RECONCILING", "synthetic exact lookup started")
-        self.move("OBSERVATION_RECORDED", "synthetic unique object located and verified")
+        self.move("OBSERVATION_RECORDED", "verified_and_recorded: synthetic unique object located, verified, and event appended")
         self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"],
                          "OBSERVATION_RECORDED")
 
@@ -58,9 +58,25 @@ class ExecutionStateTests(unittest.TestCase):
     def test_terminal_state_cannot_be_rewritten(self):
         self.move("PENDING")
         self.move("RUNNING")
-        self.move("OBSERVATION_RECORDED")
+        self.move("OBSERVATION_RECORDED", "event_recorded: synthetic event appended")
         with self.assertRaisesRegex(ValueError, "Illegal execution state transition"):
             self.move("FAILED")
+
+    def test_reconciliation_cannot_be_closed_as_blocked_while_outcome_is_unknown(self):
+        self.move("PENDING")
+        self.move("RUNNING")
+        self.move("OUTCOME_UNKNOWN", "synthetic timeout")
+        self.move("RECONCILING", "synthetic exact lookup")
+        with self.assertRaisesRegex(ValueError, "Illegal execution state transition"):
+            self.move("BLOCKED", "could not find object in stale list")
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"], "RECONCILING")
+
+    def test_observation_recorded_requires_event_append_reason(self):
+        self.move("PENDING")
+        self.move("RUNNING")
+        with self.assertRaisesRegex(ValueError, "event_recorded"):
+            self.move("OBSERVATION_RECORDED", "agent believes it finished")
+        self.move("OBSERVATION_RECORDED", "event_recorded: validated event appended")
 
     def test_retry_after_reconciliation_requires_explicit_safety_basis(self):
         self.move("PENDING")
