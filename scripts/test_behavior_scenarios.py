@@ -114,6 +114,18 @@ class BehaviorScenarios(unittest.TestCase):
                           context=self.context, persist=lambda obj: None, allow_create=True)
         self.assertEqual(Sandbox.creates, 1)
 
+    def test_recovered_object_id_is_retained_when_verification_fails(self):
+        record = {'id': 'synthetic-existing', 'name': 'recovered', 'alias': 'scenario/group', 'state': 'wrong'}
+        Sandbox.records[record['id']] = record
+        self.context['data'].append({'alias': 'scenario/group', 'case_ids': ['TC-SYNTHETIC'],
+                                     'intent_id': 'intent-recovered', 'preparation_status': 'creation_pending',
+                                     'created_by_run': True})
+        with self.assertRaisesRegex(ValueError, 'do not satisfy'):
+            self.ensure(verify=lambda _: False)
+        ledger = self.context['data'][0]
+        self.assertEqual(ledger['id'], 'synthetic-existing')
+        self.assertEqual(ledger['preparation_status'], 'verification_pending')
+
     def test_pending_reconciliation_does_not_pick_another_alias_object(self):
         # Existing unrelated object must never be mistaken for the pending scenario.
         unrelated = {'id': 'unrelated-1', 'name': 'unrelated', 'alias': 'scenario/unrelated', 'state': 'ready'}
