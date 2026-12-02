@@ -76,7 +76,7 @@ metadata:
 
 ## 汇总与交付
 
-- `validate` 后用 `review-template` 获取绑定当前观察的草稿，由Agent填写质量判断和未测归因，再用 `report --review <评审> --final` 生成收尾报告。阶段报告始终可生成；未补质量判断或未解释未测项时明确“尚未收尾”，用户停止则用 `--stopped`，不能为收尾强行越界执行。HTML/Markdown/JSON使用同一结果源，**用例名称为“原用例编号 + 原用例标题”**。已有pytest项目可沿用pytest-html，报告渲染不重放业务。详见 [质量报告](references/quality-report.md)。
+- 使用生命周期台账的运行先执行 `validate --lifecycle <execution-state.json>`；用 `review-template --lifecycle <execution-state.json>` 获取绑定当前观察的草稿，由Agent填写质量判断和未测归因，再用 `report --review <评审> --lifecycle <execution-state.json> --final` 生成收尾报告。正式收尾会拒绝未知、进行中或当前 attempt 未跟踪的步骤。阶段报告始终可生成；未补质量判断或未解释未测项时明确“尚未收尾”，用户停止则用 `--stopped`，不能为收尾强行越界执行。HTML/Markdown/JSON使用同一结果源，**用例名称为“原用例编号 + 原用例标题”**。已有pytest项目可沿用pytest-html，报告渲染不重放业务。详见 [质量报告](references/quality-report.md)。
 - Excel 按宿主要求选择 `--workbook-mode plan` 或内置简单 `copy`，完成结果回填副本，不覆盖原件。plan 仍为待生成 Excel，不能称为已交付。保留编号、预期、行列/sheet 顺序、筛选、冻结、验证及无关样式，新增备注不裁切。
 - 用例与步骤分别统计 PASS / FAIL / BLOCK / NOT RUN；refer 属于 NOT RUN。汇总FAIL优先、再BLOCK、全部PASS才通过。通过率=PASS/(PASS+FAIL)；“用例已有结论比例”以纳入用例为分母，“步骤已判定比例”以纳入步骤为分母，二者分开显示；无分母为N/A。首步失败不代表整例各步骤充分执行，未测/移交不隐藏。
 - 按已知根因合并发现，区分产品偏差、口径不明、工具/数据/环境问题。列出适配结论、实际执行层、未测范围、建议负责人、必要验证动作和保留测试数据；不宣称跨层全覆盖。
