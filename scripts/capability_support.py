@@ -27,6 +27,8 @@ def ensure_object(*, capability, alias, case_ids, find, create, verify, context,
             'Source-only capability needs sandbox/target verification first')
     require(isinstance(alias, str) and alias.strip() and isinstance(case_ids, (list, tuple)) and case_ids,
             'Preparation needs a scoped alias and affected cases')
+    require(all(callable(fn) for fn in (find, create, verify, persist)),
+            'Preparation find/create/verify/persist callbacks must be callable')
     require(isinstance(context, dict), 'Preparation context must be an object')
     data = context.setdefault('data', [])
     require(isinstance(data, list), 'Preparation context data must be an array')
