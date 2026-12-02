@@ -105,7 +105,7 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason):
                 require(current.get((case_id, step, previous_attempt)) in TERMINAL,
                         "Cannot start a new attempt until the previous attempt is terminal")
             require(state == "PENDING", "A new attempt must start PENDING")
-            else:
+        else:
             require(state in TRANSITIONS[prior],
                     f"Illegal execution state transition: {prior} -> {state}")
             if prior == "RECONCILING" and state == "RUNNING":
@@ -115,7 +115,7 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason):
             "case_id": case_id, "step": step, "attempt": attempt,
             "state": state, "reason": reason.strip(), "changed_at": _now(),
         })
-        atomic_write_text(path, json.dumps(ledger, ensure_ascii=False, indent=2) + "\\n")
+        atomic_write_text(path, json.dumps(ledger, ensure_ascii=False, indent=2) + "\n")
         return {"ledger": str(path), "case_id": case_id, "step": step,
                 "attempt": attempt, "previous": prior, "state": state}
     finally:
