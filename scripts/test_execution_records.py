@@ -13,7 +13,8 @@ from pathlib import Path
 from unittest.mock import patch
 from contextlib import redirect_stderr, redirect_stdout
 
-from execution_state import transition as transition_execution_state, current_states
+from execution_state import (transition as transition_execution_state, current_states,
+                             reconcile_event_journal)
 
 import execution_records as records
 
@@ -79,6 +80,45 @@ class ExecutionRecordsTests(unittest.TestCase):
         ])
         self.assertEqual(result, 0, output)
         self.assertEqual(current_states(ledger, 'fixture-run')[0]['state'], 'OUTCOME_UNKNOWN')
+
+    def test_resume_plan_initializes_only_untracked_execute_steps(self):
+        plan = records.build_resume_plan(self.manifest, self.assessment, [], [])
+        rows = [row for row in plan['steps'] if row['assessment_decision'] == 'execute']
+        self.assertTrue(rows)
+        self.assertTrue(all(row['next_action'] == 'INITIALIZE_PENDING' for row in rows))
+        self.assertEqual(plan['automatic_business_retries'], 0)
+
+    def test_resume_plan_never_retries_unknown_outcomes(self):
+        ledger = self.lifecycle_ledger()
+        reconciliation = reconcile_event_journal(ledger, 'fixture-run', [])
+        plan = records.build_resume_plan(self.manifest, self.assessment,
+                                         current_states(ledger, 'fixture-run'), [])
+        row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 1)
+        self.assertEqual(row['lifecycle_state'], 'OUTCOME_UNKNOWN')
+        self.assertEqual(row['next_action'], 'RECONCILE_AUTHORITATIVE_STATE_NO_RETRY')
+        self.assertEqual(plan['automatic_business_retries'], 0)
+
+    def test_resume_plan_reads_business_verdict_only_after_event_recorded(self):
+        ledger = self.lifecycle_ledger()
+        event = self.event(case='TC-001', step=1, attempt=1, status='PASS')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='OBSERVATION_RECORDED',
+                                   reason='event_recorded: synthetic event appended')
+        plan = records.build_resume_plan(self.manifest, self.assessment,
+                                         current_states(ledger, 'fixture-run'), [event])
+        row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 1)
+        self.assertEqual(row['next_action'], 'READ_BUSINESS_VERDICT')
+        self.assertEqual(row['business_status'], 'PASS')
+
+    def test_resume_plan_flags_plan_revision_mismatch(self):
+        ledger = self.root / 'bound-ledger.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic plan',
+                                   plan_digest='sha256:old-revision')
+        plan = records.build_resume_plan(self.manifest, self.assessment,
+                                         current_states(ledger, 'fixture-run'), [])
+        row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 1)
+        self.assertEqual(row['next_action'], 'PLAN_REVISION_MISMATCH_REQUIRES_NEW_ATTEMPT')
 
     def test_cli_rejects_ledger_identity_outside_manifest(self):
         ledger = self.root / 'foreign-execution-state.json'
