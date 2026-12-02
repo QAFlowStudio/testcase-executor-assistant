@@ -1,0 +1,120 @@
+"""Durable execution lifecycle ledger, separate from business PASS/FAIL observations."""
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+from reliability import atomic_write_text
+
+TERMINAL = {"OBSERVATION_RECORDED", "BLOCKED", "NOT RUN"}
+TRANSITIONS = {
+    "PENDING": {"RUNNING", "BLOCKED", "NOT RUN"},
+    "RUNNING": {"OUTCOME_UNKNOWN", "OBSERVATION_RECORDED", "BLOCKED", "NOT RUN"},
+    "OUTCOME_UNKNOWN": {"RECONCILING"},
+    "RECONCILING": {"OBSERVATION_RECORDED", "OUTCOME_UNKNOWN", "BLOCKED", "RUNNING"},
+    "OBSERVATION_RECORDED": set(),
+    "BLOCKED": set(),
+    "NOT RUN": set(),
+}
+STATES = set(TRANSITIONS)
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _load(path, run_id):
+    if not path.exists():
+        return {"schema_version": 1, "run_id": run_id, "transitions": []}
+    value = json.loads(path.read_text(encoding="utf-8"))
+    require(isinstance(value, dict) and value.get("schema_version") == 1
+            and value.get("run_id") == run_id and isinstance(value.get("transitions"), list),
+            "Execution state ledger schema/run_id mismatch")
+    # Replay the full journal; a damaged or manually edited history is never silently repaired.
+    current = {}
+    for item in value["transitions"]:
+        require(isinstance(item, dict), "Invalid execution state transition")
+        key = (item.get("case_id"), item.get("step"), item.get("attempt"))
+        require(isinstance(key[0], str) and key[0].strip() and type(key[1]) is int and key[1] > 0
+                and type(key[2]) is int and key[2] > 0, "Invalid execution state identity")
+        state, reason, stamp = item.get("state"), item.get("reason"), item.get("changed_at")
+        require(state in STATES and isinstance(reason, str) and reason.strip()
+                and isinstance(stamp, str), "Invalid execution state transition fields")
+        try:
+            parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            require(parsed.utcoffset() is not None, "Execution state timestamp needs timezone")
+        except ValueError as exc:
+            raise ValueError("Invalid execution state timestamp") from exc
+        prior = current.get(key)
+        attempts = sorted(a for cid, step, a in current if (cid, step) == key[:2])
+        if prior is None:
+            previous_attempts = [a for cid, step, a in current if (cid, step) == key[:2]]
+            expected_attempt = max(previous_attempts, default=0) + 1
+            require(key[2] == expected_attempt and state == "PENDING",
+                    "A new attempt must be the next sequential attempt and start PENDING")
+            current[key] = state
+        else:
+            require(state in TRANSITIONS[prior], f"Illegal execution state transition: {prior} -> {state}")
+            current[key] = state
+    return value
+
+
+def transition(path, *, run_id, case_id, step, attempt, state, reason):
+    """Append one legal state transition under an exclusive writer lock."""
+    path = Path(path).resolve()
+    require(isinstance(run_id, str) and run_id.strip() and isinstance(case_id, str) and case_id.strip(),
+            "run_id and case_id are required")
+    require(type(step) is int and step > 0 and type(attempt) is int and attempt > 0,
+            "step and attempt must be positive integers")
+    require(state in STATES and isinstance(reason, str) and reason.strip(),
+            "state and nonempty reason are required")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.with_name(path.name + ".lock")
+    descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    try:
+        info = json.dumps({"pid": os.getpid(), "created_at": _now(), "run_id": run_id},
+                          ensure_ascii=False).encode("utf-8")
+        os.write(descriptor, info)
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = None
+        ledger = _load(path, run_id)
+        key = (case_id, step, attempt)
+        current = {}
+        for item in ledger["transitions"]:
+            current[(item["case_id"], item["step"], item["attempt"])] = item["state"]
+        prior = current.get(key)
+        if prior is None:
+            previous = [a for cid, number, a in current if (cid, number) == (case_id, step)]
+            require(attempt == max(previous, default=0) + 1,
+                    "A new attempt must be the next sequential attempt")
+            require(state == "PENDING", "A new attempt must start PENDING")
+        else:
+            require(state in TRANSITIONS[prior],
+                    f"Illegal execution state transition: {prior} -> {state}")
+        ledger["transitions"].append({
+            "case_id": case_id, "step": step, "attempt": attempt,
+            "state": state, "reason": reason.strip(), "changed_at": _now(),
+        })
+        atomic_write_text(path, json.dumps(ledger, ensure_ascii=False, indent=2) + "\\n")
+        return {"ledger": str(path), "case_id": case_id, "step": step,
+                "attempt": attempt, "previous": prior, "state": state}
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        lock.unlink(missing_ok=True)
+
+
+def current_states(path, run_id):
+    ledger = _load(Path(path), run_id)
+    current = {}
+    for item in ledger["transitions"]:
+        key = (item["case_id"], item["step"], item["attempt"])
+        current[key] = item["state"]
+    return [{"case_id": cid, "step": step, "attempt": attempt, "state": state}
+            for (cid, step, attempt), state in sorted(current.items())]
