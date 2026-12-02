@@ -241,5 +241,6 @@ def current_states(path, run_id):
         if prior is None or item["attempt"] >= prior["attempt"]:
             current[key] = {"case_id": key[0], "step": key[1],
                             "attempt": item["attempt"], "state": item["state"],
+                            "reason": item["reason"], "changed_at": item["changed_at"],
                             **({"plan_digest": item["plan_digest"]} if item.get("plan_digest") else {})}
     return [current[key] for key in sorted(current)]
