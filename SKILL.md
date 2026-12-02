@@ -92,7 +92,7 @@ metadata:
 - [项目熟悉与复用](references/project-onboarding.md)：首次理解项目、增量探索与公共层组织。
 - [质量报告](references/quality-report.md)：完整用例展示、质量评估依据、HTML与pytest-html衔接。
 - [公共能力契约](references/capability-contract.md)：可选能力描述和通用查找/创建/验证入口；先复用项目已有实现。
-- [行为验证](references/behavior-validation.md)：隔离合成场景包，区分工具验证与Agent实际判断。
+- [行为验证](references/behavior-validation.md)：隔离合成场景包、Codex/Claude独立评测及9.5/10验收门槛，区分工具验证与Agent实际判断。
 - [接入与命令](references/case-intake.md)：源格式、assess/append/validate/report 与回填限制。
 - [API 执行](references/api-execution.md)：独立 API/组合验证的契约、认证和证据。
 - [Playwright UI](references/playwright-ui.md)、[数据准备](references/data-preparation.md)、[结果契约](references/results.md)：按实际执行层及阶段读取。
