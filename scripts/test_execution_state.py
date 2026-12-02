@@ -62,6 +62,16 @@ class ExecutionStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Illegal execution state transition"):
             self.move("FAILED")
 
+    def test_retry_after_reconciliation_requires_explicit_safety_basis(self):
+        self.move("PENDING")
+        self.move("RUNNING")
+        self.move("OUTCOME_UNKNOWN", "synthetic timeout")
+        self.move("RECONCILING", "synthetic exact lookup")
+        with self.assertRaisesRegex(ValueError, "confirmed_not_committed"):
+            self.move("RUNNING", "we did not see it in list")
+        self.move("RUNNING", "confirmed_not_committed: authoritative transaction lookup shows no commit")
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"], "RUNNING")
+
     def test_concurrent_writer_lock_is_respected(self):
         lock = self.ledger.with_name(self.ledger.name + ".lock")
         lock.write_text("synthetic active writer", encoding="utf-8")
