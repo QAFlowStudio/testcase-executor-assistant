@@ -1028,9 +1028,11 @@ def build_resume_plan(manifest, assessment, states, events):
                     action = 'RECHECK_PREREQUISITE_THEN_START_EXPLICIT_NEW_ATTEMPT'
                 else:
                     action = 'REQUIRES_EXPLICIT_NEW_ATTEMPT'
+            row_attempt = (case_attempt if lifecycle == 'NOT RUN IN CURRENT CASE ATTEMPT'
+                           else state['attempt'] if state else event['attempt'] if event else None)
             rows.append({
                 'case_id': case['id'], 'step': step['number'],
-                'attempt': state['attempt'] if state else event['attempt'] if event else None,
+                'attempt': row_attempt,
                 'lifecycle_state': lifecycle, 'assessment_decision': decision,
                 'next_action': action,
                 'business_status': event.get('status') if event else None,
