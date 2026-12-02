@@ -574,12 +574,22 @@ def current_results(manifest, events, assessment=None, lifecycle_states=None):
             lifecycle_item = lifecycle.get((case["id"], step["number"]))
             lifecycle_state = (lifecycle_item["state"] if lifecycle_item and lifecycle_item["attempt"] == attempt
                                else "NOT RUN IN CURRENT CASE ATTEMPT" if lifecycle_item else "UNTRACKED") if lifecycle_enabled else None
+            if not lifecycle_enabled:
+                lifecycle_reason = "未执行"
+            elif lifecycle_item and lifecycle_item["attempt"] == attempt:
+                lifecycle_reason = lifecycle_item.get("reason", "生命周期状态未提供原因")
+            elif lifecycle_item:
+                lifecycle_reason = (f"当前 case attempt {attempt} 未记录此步骤；上一 attempt "
+                                    f"{lifecycle_item['attempt']} 状态为 {lifecycle_item['state']}："
+                                    f"{lifecycle_item.get('reason', '')}")
+            else:
+                lifecycle_reason = f"当前 case attempt {attempt} 没有此步骤的生命周期记录"
             steps.append({**step, "status": event["status"] if event else "NOT RUN",
                           "actual": event["actual"] if event else
-                          ("执行过程状态：" + lifecycle_state if lifecycle_state else "本 attempt 无执行记录"),
+                          ("执行过程状态：" + lifecycle_state + "；" + lifecycle_reason
+                           if lifecycle_state else "本 attempt 无执行记录"),
                           "evidence": event.get("evidence", []) if event else [],
-                          "reason": event.get("reason", "") if event else
-                          ("执行过程状态：" + lifecycle_state if lifecycle_state else "未执行")})
+                          "reason": event.get("reason", "") if event else lifecycle_reason})
             steps[-1]["method"] = event.get("method", "web_ui") if event else "none"
             if lifecycle_state is not None:
                 steps[-1]["execution_state"] = lifecycle_state
