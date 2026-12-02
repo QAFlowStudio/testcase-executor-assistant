@@ -16,7 +16,7 @@ def validate_capability(value):
     return value
 
 
-def ensure_object(*, capability, alias, case_ids, find, create, verify, context, persist, allow_create=False):
+def ensure_object(*, capability, alias, case_ids, find, create, verify, context, persist, allow_create=False, reconcile=None):
     """Query, write-ahead record, create at most once, verify, and persist a scoped ledger.
 
     A create timeout leaves a durable pending intent. A later call must query and
@@ -35,7 +35,15 @@ def ensure_object(*, capability, alias, case_ids, find, create, verify, context,
     try:
         # Query first on every invocation. A pending write may have succeeded even if
         # its response was lost; only a real lookup can reconcile that ambiguity.
-        record = find(previous.get('id') if previous and previous.get('id') else None)
+        if previous and previous.get('preparation_status') == 'creation_pending':
+            require(callable(reconcile),
+                    'A prior creation is pending; provide an exact alias/intent reconciliation lookup before continuing')
+            record = reconcile(alias=alias, intent_id=previous['intent_id'],
+                               case_ids=list(previous.get('case_ids', [])))
+            require(record is not None,
+                    'Creation outcome remains unknown; keep the pending intent and confirm server-side state before any retry')
+        else:
+            record = find(previous.get('id') if previous and previous.get('id') else None)
         if record is None:
             require(not previous, 'A prior creation is pending or its known object disappeared; reconcile actual state before another create')
             require(allow_create, 'Missing data: creation is not enabled for this authorized scope')
