@@ -1,0 +1,63 @@
+# Execution lifecycle state ledger
+
+This ledger records what the Agent is doing. It is deliberately separate from the business verdicts in `events.jsonl` (`PASS / FAIL / BLOCK / NOT RUN`). A lifecycle state never proves that a product behavior passed or failed.
+
+## State model
+
+| State | Meaning | Next allowed states |
+| --- | --- | --- |
+| `PENDING` | This attempt is registered; no action should have started | `RUNNING`, `BLOCKED`, `NOT RUN` |
+| `RUNNING` | The Agent is performing the planned action/observation | `OUTCOME_UNKNOWN`, `OBSERVATION_RECORDED`, `BLOCKED`, `NOT RUN` |
+| `OUTCOME_UNKNOWN` | A side effect may have happened, but its result is not known | `RECONCILING` only |
+| `RECONCILING` | The Agent is checking authoritative system state and existing evidence | `OBSERVATION_RECORDED`, `OUTCOME_UNKNOWN`, `BLOCKED`, or a justified `RUNNING` |
+| `OBSERVATION_RECORDED` | The corresponding observation has been appended to the event journal | Terminal for this attempt |
+| `BLOCKED` | Execution cannot proceed because a required condition is unavailable | Terminal for this attempt |
+| `NOT RUN` | The attempt was deliberately not executed | Terminal for this attempt |
+
+`OBSERVATION_RECORDED` does not mean PASS. Read the matching event to learn whether the business result is PASS or FAIL. The lifecycle ledger must not be used as a substitute for `events.jsonl`.
+
+## Normal workflow
+
+For each case/step/attempt, persist each transition before proceeding:
+
+```powershell
+python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state PENDING --reason "scheduled by approved plan"
+python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state RUNNING --reason "starting planned UI observation"
+# Execute and capture actual evidence.
+# Append the validated observation to events.jsonl.
+python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state OBSERVATION_RECORDED --reason "matching event appended and validated"
+python scripts/execution_records.py state --ledger work/execution-state.json --run-id RUN-001
+```
+
+Use `BLOCKED` or `NOT RUN` from `PENDING`/ `RUNNING` only with a concrete reason. Do not mark an observation recorded until its event has been successfully appended.
+
+## Unknown outcomes and recovery
+
+When a create/update/submit request times out or the browser disconnects after a possible side effect:
+
+1. Move `RUNNING -> OUTCOME_UNKNOWN` and stop dependent writes.
+2. Move `OUTCOME_UNKNOWN -> RECONCILING`.
+3. Query authoritative state using the exact scenario/business key and relevant intent/run identifier. Inspect existing evidence and server state.
+4. If the side effect is found, verify its actual state and append the observation; then move to `OBSERVATION_RECORDED`.
+5. If the outcome remains ambiguous, return to `OUTCOME_UNKNOWN`. Do not replay the request.
+6. Resume `RUNNING` only when the reconciliation reason begins with `confirmed_not_committed:` (authoritative evidence that no commit occurred) or `idempotent_retry:` (a documented idempotency guarantee that prevents duplicate side effects).
+
+A missing item in a potentially stale list is not proof that the write did not commit.
+
+## Attempts and immutability
+
+- Attempt numbers start at 1 and increase sequentially for each case/step.
+- A new attempt must start at `PENDING` and is allowed only after the preceding attempt reaches `OBSERVATION_RECORDED`, `BLOCKED`, or `NOT RUN`.
+- `OUTCOME_UNKNOWN` and `RECONCILING` are not terminal. They block a new attempt.
+- Terminal states cannot be rewritten. Retests create a new attempt; prior lifecycle history and observation events remain intact.
+- The ledger uses an exclusive lock and atomic file replacement. A lock left by a crashed process is not automatically removed; verify that no writer is active before manual cleanup.
+- One writer owns a ledger at a time. Multi-agent coordination across separate machines/processes still requires project-level locking or a shared transactional store.
+
+## Crash recovery
+
+The lifecycle ledger and observation journal are separate files, so a crash can occur between their writes. On restart, compare the latest lifecycle state with the matching `events.jsonl` event:
+- If a valid event already exists but the state is still `RUNNING`, verify its run/case/step/attempt and evidence, then mark `OBSERVATION_RECORDED`.
+- If no event exists and state is `RUNNING`, determine whether the operation had a side effect. If uncertain, mark `OUTCOME_UNKNOWN`; do not assume it is safe to repeat.
+- If state is `OBSERVATION_RECORDED` but the event is missing or invalid, treat the ledger/event pair as inconsistent and investigate; do not manufacture a verdict.
+
+The ledger is an execution aid, not a distributed transaction. It does not provide cross-host locking, automatic event reconciliation, or exactly-once business operations.
