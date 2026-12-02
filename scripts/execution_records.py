@@ -18,6 +18,7 @@ from record_contracts import (canonical_digest, plan_digest, evidence_metadata, 
                               validate_checks, observation_fingerprint, read_review, closure, private_evidence)
 from privacy_export import project_report, sanitize
 from reliability import atomic_write_text
+from execution_state import transition as transition_execution_state, current_states
 
 STATUSES = ("PASS", "FAIL", "BLOCK", "NOT RUN")
 EXECUTION_METHODS = ("web_ui", "api", "hybrid")
@@ -986,11 +987,30 @@ def main():
     rev = commands.add_parser('review-template', help='Create an observation-bound draft; Agent supplies quality judgment')
     for name in ('manifest', 'assessment', 'events', 'out'):
         rev.add_argument('--' + name, required=name in ('manifest', 'assessment', 'out'))
+    lifecycle = commands.add_parser('transition', help='Record a legal execution lifecycle transition, separate from PASS/FAIL')
+    lifecycle.add_argument('--ledger', required=True)
+    lifecycle.add_argument('--run-id', required=True)
+    lifecycle.add_argument('--case-id', required=True)
+    lifecycle.add_argument('--step', type=int, required=True)
+    lifecycle.add_argument('--attempt', type=int, required=True)
+    lifecycle.add_argument('--state', choices=('PENDING', 'RUNNING', 'OUTCOME_UNKNOWN', 'RECONCILING',
+                                               'OBSERVATION_RECORDED', 'BLOCKED', 'NOT RUN'), required=True)
+    lifecycle.add_argument('--reason', required=True)
+    state = commands.add_parser('state', help='Show current execution lifecycle states')
+    state.add_argument('--ledger', required=True)
+    state.add_argument('--run-id', required=True)
     args = parser.parse_args()
     try:
         require(getattr(args, "header_row", 1) >= 1, "Header row must be positive")
-        result = {"prepare": prepare, "append": append_events, "validate": validate, "report": report,
-                  "assess": assess, 'review-template': review_template}[args.command](args)
+        if args.command == 'transition':
+            result = transition_execution_state(args.ledger, run_id=args.run_id, case_id=args.case_id,
+                                                 step=args.step, attempt=args.attempt,
+                                                 state=args.state, reason=args.reason)
+        elif args.command == 'state':
+            result = {"states": current_states(args.ledger, args.run_id)}
+        else:
+            result = {"prepare": prepare, "append": append_events, "validate": validate, "report": report,
+                      "assess": assess, 'review-template': review_template}[args.command](args)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (ValueError, OSError, KeyError, TypeError) as exc:
