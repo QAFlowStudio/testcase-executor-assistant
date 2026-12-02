@@ -18,7 +18,8 @@ from record_contracts import (canonical_digest, plan_digest, evidence_metadata, 
                               validate_checks, observation_fingerprint, read_review, closure, private_evidence)
 from privacy_export import project_report, sanitize
 from reliability import atomic_write_text
-from execution_state import transition as transition_execution_state, current_states
+from execution_state import (transition as transition_execution_state, current_states,
+                             reconcile_event_journal)
 
 STATUSES = ("PASS", "FAIL", "BLOCK", "NOT RUN")
 EXECUTION_METHODS = ("web_ui", "api", "hybrid")
@@ -999,7 +1000,13 @@ def main():
     lifecycle.add_argument('--reason', required=True)
     state = commands.add_parser('state', help='Show current execution lifecycle states')
     state.add_argument('--ledger', required=True)
+    state.add_argument('--manifest', required=True)
     state.add_argument('--run-id', required=True)
+    reconcile = commands.add_parser('reconcile', help='Recover lifecycle states against the validated event journal')
+    reconcile.add_argument('--ledger', required=True)
+    reconcile.add_argument('--manifest', required=True)
+    reconcile.add_argument('--events', required=True)
+    reconcile.add_argument('--assessment')
     args = parser.parse_args()
     try:
         require(getattr(args, "header_row", 1) >= 1, "Header row must be positive")
@@ -1014,7 +1021,23 @@ def main():
                                                  step=args.step, attempt=args.attempt,
                                                  state=args.state, reason=args.reason)
         elif args.command == 'state':
-            result = {"states": current_states(args.ledger, args.run_id)}
+            manifest = read_json(Path(args.manifest))
+            require(manifest.get('run_id') == args.run_id,
+                    "Execution lifecycle run_id must match manifest")
+            states = current_states(args.ledger, args.run_id)
+            case_map = {item['id']: item for item in manifest.get('cases', [])}
+            require(all(item['case_id'] in case_map
+                        and 1 <= item['step'] <= len(case_map[item['case_id']].get('steps', []))
+                        for item in states),
+                    "Execution lifecycle contains case_id/step outside manifest")
+            result = {"states": states}
+        elif args.command == 'reconcile':
+            manifest = read_json(Path(args.manifest))
+            check_sources(manifest)
+            assessment = load_assessment(
+                Path(args.assessment).resolve() if args.assessment else None, manifest)
+            events = load_events(Path(args.events).resolve(), manifest, assessment)
+            result = reconcile_event_journal(args.ledger, manifest['run_id'], events)
         else:
             result = {"prepare": prepare, "append": append_events, "validate": validate, "report": report,
                       "assess": assess, 'review-template': review_template}[args.command](args)
