@@ -97,6 +97,41 @@ class BehaviorScenarios(unittest.TestCase):
         self.ensure()
         self.assertEqual(Sandbox.creates, 1)
 
+    def test_creation_intent_is_persisted_before_business_write(self):
+        def inspect_create():
+            self.assertEqual(self.context['data'][0]['preparation_status'], 'creation_pending')
+            self.assertTrue(self.context['data'][0]['intent_id'])
+            self.assertTrue(self.snapshots)
+            self.assertEqual(self.snapshots[-1]['data'][0]['preparation_status'], 'creation_pending')
+            return self.create()
+        self.ensure(create=inspect_create)
+        self.assertEqual(self.context['data'][0]['preparation_status'], 'verified')
+
+    def test_timeout_before_server_commit_blocks_blind_second_create(self):
+        calls = []
+        def uncertain_without_commit():
+            calls.append('create')
+            raise TimeoutError('SYNTHETIC request timed out before server commit')
+        with self.assertRaises(TimeoutError):
+            self.ensure(create=uncertain_without_commit)
+        self.assertEqual(self.context['data'][0]['preparation_status'], 'creation_pending')
+        with self.assertRaisesRegex(ValueError, 'creation is pending'):
+            self.ensure()
+        self.assertEqual(calls, ['create'])
+        self.assertEqual(Sandbox.creates, 0)
+
+    def test_timeout_after_server_commit_reconciles_pending_intent(self):
+        def uncertain_after_commit():
+            record = self.create()
+            raise TimeoutError('SYNTHETIC response lost after server commit')
+        with self.assertRaises(TimeoutError):
+            self.ensure(create=uncertain_after_commit)
+        self.assertEqual(self.context['data'][0]['preparation_status'], 'creation_pending')
+        recovered = self.ensure()
+        self.assertEqual(recovered['id'], self.get('/groups')['groups'][0]['id'])
+        self.assertEqual(self.context['data'][0]['preparation_status'], 'verified')
+        self.assertEqual(Sandbox.creates, 1)
+
     def test_wrong_state_is_not_treated_as_reusable_data(self):
         record = self.ensure();Sandbox.records[record['id']]['state'] = 'wrong'
         with self.assertRaisesRegex(ValueError, 'do not satisfy'):
