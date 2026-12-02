@@ -77,7 +77,16 @@ def ensure_object(*, capability, alias, case_ids, find, create, verify, context,
     except Exception:
         # Keep the write-ahead intent. If the server committed but the response was
         # lost, the next invocation can discover the object; if not, it must not retry.
-        if created and isinstance(record, dict) and record.get('id') and not previous:
+        if created and isinstance(record, dict) and record.get('id') and previous:
+            previous.update(
+                id=str(record['id']),
+                name=record.get('name', ''),
+                final_state='created but verification incomplete; inspect before reuse',
+                preparation_status='verification_pending',
+                retained=True,
+            )
+            context['data'] = [d for d in context.get('data', []) if d.get('alias') != alias] + [previous]
+        elif created and isinstance(record, dict) and record.get('id'):
             context.setdefault('data', []).append({
                 'alias': alias, 'id': str(record['id']), 'case_ids': sorted(set(case_ids)),
                 'created_by_run': True, 'creation_entry': capability['entrypoint'],
