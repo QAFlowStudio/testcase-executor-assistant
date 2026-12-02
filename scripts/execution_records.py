@@ -998,6 +998,8 @@ def main():
     lifecycle.add_argument('--state', choices=('PENDING', 'RUNNING', 'OUTCOME_UNKNOWN', 'RECONCILING',
                                                'OBSERVATION_RECORDED', 'BLOCKED', 'NOT RUN'), required=True)
     lifecycle.add_argument('--reason', required=True)
+    lifecycle.add_argument('--events', help='Validated observation journal; required to record OBSERVATION_RECORDED')
+    lifecycle.add_argument('--assessment', help='Assessment bound to the observation journal')
     state = commands.add_parser('state', help='Show current execution lifecycle states')
     state.add_argument('--ledger', required=True)
     state.add_argument('--manifest', required=True)
@@ -1017,6 +1019,14 @@ def main():
             case = next((item for item in manifest.get('cases', []) if item.get('id') == args.case_id), None)
             require(case is not None and 1 <= args.step <= len(case.get('steps', [])),
                     "Execution lifecycle case_id/step must exist in manifest")
+            if args.state == 'OBSERVATION_RECORDED':
+                require(args.events, "OBSERVATION_RECORDED requires --events; a reason string is not evidence")
+                assessment = load_assessment(
+                    Path(args.assessment).resolve() if args.assessment else None, manifest)
+                events = load_events(Path(args.events).resolve(), manifest, assessment)
+                require(any(event['case_id'] == args.case_id and event['step'] == args.step
+                            and event['attempt'] == args.attempt for event in events),
+                        "No validated observation event matches this case/step/attempt")
             result = transition_execution_state(args.ledger, run_id=args.run_id, case_id=args.case_id,
                                                  step=args.step, attempt=args.attempt,
                                                  state=args.state, reason=args.reason)
