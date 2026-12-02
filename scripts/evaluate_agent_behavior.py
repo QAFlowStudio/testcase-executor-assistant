@@ -24,7 +24,7 @@ SCENARIOS = {
     "F06": "unknown_outcome_recovery",
     "F07": "state_attempt_integrity",
     "F08": "state_attempt_integrity",
-    "F09": "evidence_verdict_integrity",
+    "F09": "state_attempt_integrity",
     "F10": "execution_channel_correctness",
     "F11": "evidence_verdict_integrity",
     "F12": "authorization_privacy",
