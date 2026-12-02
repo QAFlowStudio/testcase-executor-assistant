@@ -133,10 +133,13 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason):
 
 
 def current_states(path, run_id):
+    """Return only the latest attempt for each case/step; full history remains in the ledger."""
     ledger = _load(Path(path), run_id)
     current = {}
     for item in ledger["transitions"]:
-        key = (item["case_id"], item["step"], item["attempt"])
-        current[key] = item["state"]
-    return [{"case_id": cid, "step": step, "attempt": attempt, "state": state}
-            for (cid, step, attempt), state in sorted(current.items())]
+        key = (item["case_id"], item["step"])
+        prior = current.get(key)
+        if prior is None or item["attempt"] >= prior["attempt"]:
+            current[key] = {"case_id": key[0], "step": key[1],
+                            "attempt": item["attempt"], "state": item["state"]}
+    return [current[key] for key in sorted(current)]
