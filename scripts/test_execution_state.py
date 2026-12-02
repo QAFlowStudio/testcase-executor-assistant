@@ -88,6 +88,17 @@ class ExecutionStateTests(unittest.TestCase):
         self.move("RUNNING", "confirmed_not_committed: authoritative transaction lookup shows no commit")
         self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"], "RUNNING")
 
+    def test_state_query_returns_latest_attempt_only(self):
+        self.move("PENDING")
+        self.move("BLOCKED", "synthetic first attempt blocked")
+        transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=2, state="PENDING", reason="synthetic retry after prerequisite restored")
+        current = current_states(self.ledger, "synthetic-run")
+        self.assertEqual(len(current), 1)
+        self.assertEqual((current[0]["attempt"], current[0]["state"]), (2, "PENDING"))
+        history = json.loads(self.ledger.read_text(encoding="utf-8"))["transitions"]
+        self.assertEqual(len(history), 3)
+
     def test_concurrent_writer_lock_is_respected(self):
         lock = self.ledger.with_name(self.ledger.name + ".lock")
         lock.write_text("synthetic active writer", encoding="utf-8")
