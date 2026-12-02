@@ -989,6 +989,7 @@ def main():
         rev.add_argument('--' + name, required=name in ('manifest', 'assessment', 'out'))
     lifecycle = commands.add_parser('transition', help='Record a legal execution lifecycle transition, separate from PASS/FAIL')
     lifecycle.add_argument('--ledger', required=True)
+    lifecycle.add_argument('--manifest', required=True)
     lifecycle.add_argument('--run-id', required=True)
     lifecycle.add_argument('--case-id', required=True)
     lifecycle.add_argument('--step', type=int, required=True)
@@ -1003,6 +1004,12 @@ def main():
     try:
         require(getattr(args, "header_row", 1) >= 1, "Header row must be positive")
         if args.command == 'transition':
+            manifest = read_json(Path(args.manifest))
+            require(manifest.get('run_id') == args.run_id,
+                    "Execution lifecycle run_id must match manifest")
+            case = next((item for item in manifest.get('cases', []) if item.get('id') == args.case_id), None)
+            require(case is not None and 1 <= args.step <= len(case.get('steps', [])),
+                    "Execution lifecycle case_id/step must exist in manifest")
             result = transition_execution_state(args.ledger, run_id=args.run_id, case_id=args.case_id,
                                                  step=args.step, attempt=args.attempt,
                                                  state=args.state, reason=args.reason)
