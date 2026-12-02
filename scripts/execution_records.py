@@ -995,7 +995,11 @@ def build_resume_plan(manifest, assessment, states, events):
                 if lifecycle == 'PENDING':
                     active_digest = assessment.get('plan_digest') if assessment else None
                     bound_digest = state.get('plan_digest')
-                    if bound_digest is not None and bound_digest != active_digest:
+                    if plan is None:
+                        action = 'ASSESS_PLAN_BEFORE_EXECUTION'
+                    elif decision != 'execute':
+                        action = 'ASSESSMENT_NO_LONGER_APPROVES_EXECUTION'
+                    elif bound_digest is not None and bound_digest != active_digest:
                         action = 'PLAN_REVISION_MISMATCH_REQUIRES_NEW_ATTEMPT'
                     elif active_digest is not None and bound_digest is None:
                         action = 'LEGACY_UNBOUND_ATTEMPT_REVIEW'
