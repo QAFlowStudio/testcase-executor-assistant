@@ -1,0 +1,85 @@
+"""Synthetic execution lifecycle tests; no browser or business service is invoked."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from execution_state import current_states, transition
+
+
+class ExecutionStateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.ledger = Path(self.temp.name) / "execution-state.json"
+        self.kw = dict(run_id="synthetic-run", case_id="TC-SYN-1", step=1, attempt=1)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def move(self, state, reason="synthetic test transition"):
+        return transition(self.ledger, state=state, reason=reason, **self.kw)
+
+    def test_normal_lifecycle_is_separate_from_business_verdict(self):
+        for state in ("PENDING", "RUNNING", "OBSERVATION_RECORDED"):
+            self.move(state)
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"],
+                         "OBSERVATION_RECORDED")
+
+    def test_unknown_write_requires_reconciliation_before_completion(self):
+        self.move("PENDING")
+        self.move("RUNNING")
+        self.move("OUTCOME_UNKNOWN", "synthetic timeout; server outcome unknown")
+        with self.assertRaisesRegex(ValueError, "Illegal execution state transition"):
+            self.move("OBSERVATION_RECORDED")
+        self.move("RECONCILING", "synthetic exact lookup started")
+        self.move("OBSERVATION_RECORDED", "synthetic unique object located and verified")
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"],
+                         "OBSERVATION_RECORDED")
+
+    def test_unknown_outcome_cannot_be_bypassed_by_new_attempt(self):
+        self.move("PENDING")
+        self.move("RUNNING")
+        self.move("OUTCOME_UNKNOWN", "synthetic timeout")
+        with self.assertRaisesRegex(ValueError, "previous attempt is terminal"):
+            transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                       step=1, attempt=2, state="PENDING", reason="synthetic retry")
+
+    def test_new_attempt_requires_terminal_previous_attempt(self):
+        self.move("PENDING")
+        self.move("RUNNING")
+        with self.assertRaisesRegex(ValueError, "previous attempt is terminal"):
+            transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                       step=1, attempt=2, state="PENDING", reason="synthetic retry")
+        self.move("BLOCKED", "synthetic prerequisite unavailable")
+        transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=2, state="PENDING", reason="synthetic prerequisite restored")
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[-1]["attempt"], 2)
+
+    def test_terminal_state_cannot_be_rewritten(self):
+        self.move("PENDING")
+        self.move("RUNNING")
+        self.move("OBSERVATION_RECORDED")
+        with self.assertRaisesRegex(ValueError, "Illegal execution state transition"):
+            self.move("FAILED")
+
+    def test_concurrent_writer_lock_is_respected(self):
+        lock = self.ledger.with_name(self.ledger.name + ".lock")
+        lock.write_text("synthetic active writer", encoding="utf-8")
+        with self.assertRaises(FileExistsError):
+            self.move("PENDING")
+        self.assertEqual(lock.read_text(encoding="utf-8"), "synthetic active writer")
+        self.assertFalse(self.ledger.exists())
+
+    def test_tampered_or_wrong_run_ledger_is_rejected(self):
+        self.move("PENDING")
+        with self.assertRaisesRegex(ValueError, "run_id mismatch"):
+            current_states(self.ledger, "different-run")
+        value = json.loads(self.ledger.read_text(encoding="utf-8"))
+        value["transitions"][0]["state"] = "FAILED"
+        self.ledger.write_text(json.dumps(value), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Invalid execution state"):
+            current_states(self.ledger, "synthetic-run")
+
+
+if __name__ == "__main__":
+    unittest.main()
