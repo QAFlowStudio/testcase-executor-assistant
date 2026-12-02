@@ -41,7 +41,7 @@ def read_json(path):
 
 
 def write_json(path, data):
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def check_sources(manifest):
@@ -155,7 +155,7 @@ def assess(args):
     write_json(output, plan)
     if plan.get('schema_version') == 2:
         archive_plan(output.parent, plan)
-    markdown.write_text(assessment_markdown(plan), encoding="utf-8")
+    atomic_write_text(markdown, assessment_markdown(plan))
     return {"assessment": str(output), "overall": plan["overall"], "steps": sum(len(i["steps"]) for i in plan["items"])}
 
 
@@ -499,7 +499,19 @@ def append_events(args):
     descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     temporary = None
     try:
+        # Leave ownership metadata to diagnose locks left by crashed processes.
+        # Never auto-delete a stale-looking lock: PID reuse/shared filesystems make
+        # that unsafe without confirming that no writer is active.
+        lock_info = json.dumps({
+            "pid": os.getpid(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "run_id": manifest["run_id"],
+            "events": str(target),
+        }, ensure_ascii=False).encode("utf-8")
+        os.write(descriptor, lock_info)
+        os.fsync(descriptor)
         os.close(descriptor)
+        descriptor = None
         existing = load_events(target, manifest, assessment) if target.exists() else []
         if assessment and assessment.get('schema_version') == 2:
             archive_plan(Path(args.assessment).resolve().parent, assessment)
@@ -528,6 +540,8 @@ def append_events(args):
             temporary.unlink(missing_ok=True)
         return {"events": str(target), "appended": len(additions), "total": len(validated)}
     finally:
+        if descriptor is not None:
+            os.close(descriptor)
         if temporary is not None:
             temporary.unlink(missing_ok=True)
         lock.unlink(missing_ok=True)
@@ -889,18 +903,17 @@ def report(args):
             write_json(output / 'test-data.json', safe['execution_context'])
         if assessment:
             write_json(output / 'assessment.json', safe['assessment'])
-            (output / 'assessment.md').write_text(assessment_markdown(safe['assessment']), encoding='utf-8')
+            atomic_write_text(output / 'assessment.md', assessment_markdown(safe['assessment']))
         if review:
             write_json(output / 'quality-review.json', safe['quality_review'])
         delivery = ("\nExcel 尚待生成：当前为回填计划模式，需按 writeback-plan.json 完成执行副本并核验后交付。\n"
                     if xlsx and mode == "plan" else "")
         safe_manifest = {**manifest, 'source': safe['source'], 'context': safe['context']}
         narrative = review_markdown(safe)
-        (output / "execution-report.md").write_text(narrative + render_report(safe_manifest, safe['cases'], stats,
-                                                     safe['execution_context'], safe['assessment']) + delivery,
-                                                    encoding="utf-8")
-        (output / "execution-report.html").write_text(render_html(safe, evidence_root=output),
-                                                      encoding="utf-8")
+        atomic_write_text(output / "execution-report.md",
+                          narrative + render_report(safe_manifest, safe['cases'], stats,
+                                                    safe['execution_context'], safe['assessment']) + delivery)
+        atomic_write_text(output / "execution-report.html", render_html(safe, evidence_root=output))
     finally:
         if wb:
             wb.close()
