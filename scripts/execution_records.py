@@ -898,12 +898,14 @@ def bundle_report(output, events=None):
 
 
 def report(args):
-    validate(args)
+    validation = validate(args)
     manifest = read_json(Path(args.manifest))
     assessment = load_assessment(Path(args.assessment).resolve() if getattr(args, "assessment", None) else None, manifest)
     event_path = Path(args.events).resolve() if args.events else None
     events = load_events(event_path, manifest, assessment)
-    results = current_results(manifest, events, assessment)
+    lifecycle_path = getattr(args, 'lifecycle', None)
+    lifecycle_states = current_states(lifecycle_path, manifest['run_id']) if lifecycle_path else []
+    results = current_results(manifest, events, assessment, lifecycle_states)
     context = read_context(Path(args.context).resolve(), manifest) if getattr(args, "context", None) else {}
     stats = execution_summary(results)
     review_path = getattr(args, 'review', None)
@@ -934,6 +936,7 @@ def report(args):
                    "execution_context": context,
                    "assessment": assessment,
                    'quality_review': review, 'closure': state,
+                   'execution_lifecycle': validation.get('execution_lifecycle'),
                    "workbook_delivery": "pending" if xlsx and mode == "plan" else "generated" if xlsx else "not_requested",
                    "excluded_case_ids": manifest["excluded_case_ids"], "summary": stats, "cases": results}
         safe = project_report(private_data, output)
@@ -1102,6 +1105,7 @@ def main():
     rep.add_argument("--out-dir", required=True)
     rep.add_argument("--context")
     rep.add_argument("--assessment")
+    rep.add_argument("--lifecycle", help="Optional execution-state ledger; keeps in-progress/unknown states separate in reports")
     rep.add_argument('--review')
     rep.add_argument('--final', action='store_true')
     rep.add_argument('--stopped', action='store_true')
@@ -1117,6 +1121,7 @@ def main():
     val.add_argument("--events")
     val.add_argument("--context")
     val.add_argument("--assessment")
+    val.add_argument("--lifecycle", help="Optional execution-state ledger; validates current execution lifecycle")
     val.add_argument('--review')
     ana = commands.add_parser("assess", help="Validate a reasoned execution plan; does not infer suitability or run tests")
     ana.add_argument("--manifest", required=True)
