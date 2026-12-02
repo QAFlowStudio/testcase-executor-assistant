@@ -700,5 +700,16 @@ class ExecutionRecordsTests(unittest.TestCase):
         self.assertIn('synthetic retest passed',body)
 
 
+    def test_lifecycle_ledger_cannot_overwrite_manifest_source_assessment_or_events(self):
+        protected = [self.manifest_path, Path(self.manifest['source']['path']),
+                     self.assessment_path, self.events]
+        for path in protected:
+            with self.subTest(path=str(path)):
+                with self.assertRaisesRegex(ValueError, "must be distinct"):
+                    records.ensure_distinct_lifecycle_paths(path, self.manifest)
+
+
+
+
 if __name__=='__main__':
     unittest.main(verbosity=2)
