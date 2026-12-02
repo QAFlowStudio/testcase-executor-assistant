@@ -55,7 +55,6 @@ def _load(path, run_id):
         except ValueError as exc:
             raise ValueError("Invalid execution state timestamp") from exc
         prior = current.get(key)
-        attempts = sorted(a for cid, step, a in current if (cid, step) == key[:2])
         if prior is None:
             previous_attempts = [a for cid, step, a in current if (cid, step) == key[:2]]
             expected_attempt = max(previous_attempts, default=0) + 1
@@ -108,9 +107,9 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason, plan_dige
         current = {}
         current_digests = {}
         for item in ledger["transitions"]:
-            key = (item["case_id"], item["step"], item["attempt"])
-            current[key] = item["state"]
-            current_digests[key] = item.get("plan_digest")
+            item_key = (item["case_id"], item["step"], item["attempt"])
+            current[item_key] = item["state"]
+            current_digests[item_key] = item.get("plan_digest")
         prior = current.get(key)
         if prior is None:
             previous = [a for cid, number, a in current if (cid, number) == (case_id, step)]
@@ -205,7 +204,8 @@ def reconcile_event_journal(path, run_id, events):
                 changes.append(transition(
                     path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
                     state="OBSERVATION_RECORDED",
-                    reason="verified_and_recorded: validated matching event recovered from durable journal"))
+                    reason="verified_and_recorded: validated matching event recovered from durable journal",
+                    plan_digest=latest_digests.get(key)))
             elif state == "OBSERVATION_RECORDED":
                 pass
             else:
