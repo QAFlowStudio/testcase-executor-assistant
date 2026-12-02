@@ -58,6 +58,7 @@ When the assessment has a `plan_digest`, the first lifecycle transition of an at
 - `OUTCOME_UNKNOWN` and `RECONCILING` are not terminal. They block a new attempt.
 - Terminal states cannot be rewritten. Retests create a new attempt; prior lifecycle history and observation events remain intact.
 - The ledger uses an exclusive lock and atomic file replacement. A lock left by a crashed process is not automatically removed; verify that no writer is active before manual cleanup.
+- The CLI rejects a lifecycle ledger or its `.lock` path if it aliases the manifest, source/original source, assessment, or event journal (including their lock paths). Keep these artifacts in separate files.
 - One writer owns a ledger at a time. Multi-agent coordination across separate machines/processes still requires project-level locking or a shared transactional store.
 
 ## Lifecycle-aware reports
