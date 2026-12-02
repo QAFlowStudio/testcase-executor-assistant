@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from reliability import atomic_write_text
+from execution_records import write_json
 
 
 class AtomicWriteTests(unittest.TestCase):
@@ -39,6 +40,21 @@ class AtomicWriteTests(unittest.TestCase):
                 atomic_write_text(target, "replacement\n")
         self.assertEqual(target.read_text(encoding="utf-8"), "original\n")
         self.assertEqual(list(self.root.glob(".events.jsonl.*.tmp")), [])
+
+    def test_execution_json_uses_atomic_writer(self):
+        target = self.root / "manifest.json"
+        with patch("execution_records.atomic_write_text", wraps=atomic_write_text) as writer:
+            write_json(target, {"run_id": "atomic-json"})
+        writer.assert_called_once()
+        self.assertIn('"run_id": "atomic-json"', target.read_text(encoding="utf-8"))
+
+    def test_failed_write_preserves_existing_json_artifact(self):
+        target = self.root / "report.json"
+        target.write_text('{"state":"old"}\\n', encoding="utf-8")
+        with patch("reliability.os.replace", side_effect=OSError("disk unavailable")):
+            with self.assertRaisesRegex(OSError, "disk unavailable"):
+                write_json(target, {"state": "new"})
+        self.assertEqual(target.read_text(encoding="utf-8"), '{"state":"old"}\\n')
 
     def test_empty_content_is_a_valid_atomic_replacement(self):
         target = self.root / "empty.txt"
