@@ -116,6 +116,18 @@ class ExecutionStateTests(unittest.TestCase):
         self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"],
                          "OBSERVATION_RECORDED")
 
+    def test_crash_reconciliation_resolves_unknown_when_matching_event_exists(self):
+        self.move("PENDING")
+        self.move("RUNNING")
+        self.move("OUTCOME_UNKNOWN", "synthetic timeout")
+        events = [{"run_id": "synthetic-run", "case_id": "TC-SYN-1",
+                   "step": 1, "attempt": 1, "status": "PASS"}]
+        result = reconcile_event_journal(self.ledger, "synthetic-run", events)
+        self.assertEqual([item["state"] for item in result["changes"]],
+                         ["RECONCILING", "OBSERVATION_RECORDED"])
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["state"],
+                         "OBSERVATION_RECORDED")
+
     def test_crash_reconciliation_rejects_recorded_state_without_event(self):
         self.move("PENDING")
         self.move("RUNNING")
