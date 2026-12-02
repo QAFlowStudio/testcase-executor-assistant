@@ -142,6 +142,33 @@ class ExecutionStateTests(unittest.TestCase):
         result = reconcile_event_journal(self.ledger, "synthetic-run", events)
         self.assertEqual(result["warnings"][0]["untracked_events"][0]["case_id"], "TC-SYN-1")
 
+    def test_assessment_digest_is_immutable_within_attempt(self):
+        transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=1, state="PENDING", reason="synthetic plan",
+                   plan_digest="sha256:plan-a")
+        transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=1, state="RUNNING", reason="synthetic start",
+                   plan_digest="sha256:plan-a")
+        with self.assertRaisesRegex(ValueError, "plan_digest cannot change"):
+            transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                       step=1, attempt=1, state="OUTCOME_UNKNOWN", reason="synthetic timeout",
+                       plan_digest="sha256:plan-b")
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["plan_digest"],
+                         "sha256:plan-a")
+
+    def test_new_attempt_can_bind_a_new_assessment_revision(self):
+        transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=1, state="PENDING", reason="synthetic plan",
+                   plan_digest="sha256:plan-a")
+        transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=1, state="BLOCKED", reason="synthetic prerequisite unavailable",
+                   plan_digest="sha256:plan-a")
+        transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=2, state="PENDING", reason="new approved revision",
+                   plan_digest="sha256:plan-b")
+        self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["plan_digest"],
+                         "sha256:plan-b")
+
     def test_concurrent_writer_lock_is_respected(self):
         lock = self.ledger.with_name(self.ledger.name + ".lock")
         lock.write_text("synthetic active writer", encoding="utf-8")
