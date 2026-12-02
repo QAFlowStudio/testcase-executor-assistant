@@ -169,6 +169,15 @@ def reconcile_event_journal(path, run_id, events):
                     path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
                     state="OBSERVATION_RECORDED",
                     reason="verified_and_recorded: validated matching event recovered from durable journal"))
+            elif state == "OUTCOME_UNKNOWN":
+                changes.append(transition(
+                    path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
+                    state="RECONCILING",
+                    reason="reconciliation_started: matching durable event found during crash recovery"))
+                changes.append(transition(
+                    path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
+                    state="OBSERVATION_RECORDED",
+                    reason="verified_and_recorded: validated matching event recovered from durable journal"))
             elif state == "OBSERVATION_RECORDED":
                 pass
             else:
