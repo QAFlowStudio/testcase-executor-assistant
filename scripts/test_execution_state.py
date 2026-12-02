@@ -1,5 +1,6 @@
 """Synthetic execution lifecycle tests; no browser or business service is invoked."""
 import json
+import multiprocessing
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -7,6 +8,16 @@ import unittest
 from pathlib import Path
 
 from execution_state import current_states, transition, reconcile_event_journal
+
+
+def _process_writer(ledger, start, results):
+    start.wait()
+    try:
+        transition(ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                   step=1, attempt=1, state="PENDING", reason="synthetic process writer")
+        results.put("success")
+    except (FileExistsError, ValueError) as exc:
+        results.put(type(exc).__name__)
 
 
 class ExecutionStateTests(unittest.TestCase):
@@ -213,6 +224,30 @@ class ExecutionStateTests(unittest.TestCase):
             results = list(pool.map(lambda _: writer(), range(2)))
         self.assertEqual(results.count("success"), 1)
         self.assertEqual(results.count("rejected"), 1)
+        history = json.loads(self.ledger.read_text(encoding="utf-8"))["transitions"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["state"], "PENDING")
+
+    def test_separate_processes_cannot_lose_lifecycle_updates(self):
+        context = multiprocessing.get_context("spawn")
+        start = context.Event()
+        results = context.Queue()
+        workers = [context.Process(target=_process_writer,
+                                   args=(str(self.ledger), start, results))
+                   for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        start.set()
+        outcomes = [results.get(timeout=20) for _ in workers]
+        for worker in workers:
+            worker.join(timeout=20)
+            if worker.is_alive():
+                worker.terminate()
+                worker.join()
+                self.fail("Lifecycle writer process did not terminate")
+            self.assertEqual(worker.exitcode, 0)
+        self.assertEqual(outcomes.count("success"), 1)
+        self.assertEqual(len(outcomes), 2)
         history = json.loads(self.ledger.read_text(encoding="utf-8"))["transitions"]
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["state"], "PENDING")
