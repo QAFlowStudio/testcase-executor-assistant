@@ -44,7 +44,7 @@
 将仓库克隆到 Codex skills 目录：
 
 ```powershell
-$skillsDirectory = Join-Path $env:USERPROFILE '.codex\\skills'
+$skillsDirectory = Join-Path $env:USERPROFILE '.codex\skills'
 git clone https://github.com/QAFlowStudio/testcase-executor-assistant.git (Join-Path $skillsDirectory 'testcase-executor-assistant')
 ```
 
@@ -72,7 +72,7 @@ git clone https://github.com/QAFlowStudio/testcase-executor-assistant.git (Join-
 
 ```powershell
 python -m venv .venv
-.\\.venv\\Scripts\\python -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python -m pip install -r requirements-dev.txt
 python -m unittest discover -s scripts -p 'test_*.py' -v
 ```
 
