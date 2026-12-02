@@ -64,6 +64,9 @@ def _load(path, run_id):
             current[key] = state
         else:
             require(state in TRANSITIONS[prior], f"Illegal execution state transition: {prior} -> {state}")
+            if prior == "RECONCILING" and state == "RUNNING":
+                require(reason.startswith(("confirmed_not_committed:", "idempotent_retry:")),
+                        "Reconciliation may resume execution only with confirmed_not_committed: or idempotent_retry: evidence")
             current[key] = state
     return value
 
@@ -102,9 +105,12 @@ def transition(path, *, run_id, case_id, step, attempt, state, reason):
                 require(current.get((case_id, step, previous_attempt)) in TERMINAL,
                         "Cannot start a new attempt until the previous attempt is terminal")
             require(state == "PENDING", "A new attempt must start PENDING")
-        else:
+            else:
             require(state in TRANSITIONS[prior],
                     f"Illegal execution state transition: {prior} -> {state}")
+            if prior == "RECONCILING" and state == "RUNNING":
+                require(reason.strip().startswith(("confirmed_not_committed:", "idempotent_retry:")),
+                        "Reconciliation may resume execution only with confirmed_not_committed: or idempotent_retry: evidence")
         ledger["transitions"].append({
             "case_id": case_id, "step": step, "attempt": attempt,
             "state": state, "reason": reason.strip(), "changed_at": _now(),
