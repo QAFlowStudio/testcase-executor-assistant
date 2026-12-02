@@ -9,7 +9,7 @@ This ledger records what the Agent is doing. It is deliberately separate from th
 | `PENDING` | This attempt is registered; no action should have started | `RUNNING`, `BLOCKED`, `NOT RUN` |
 | `RUNNING` | The Agent is performing the planned action/observation | `OUTCOME_UNKNOWN`, `OBSERVATION_RECORDED`, `BLOCKED`, `NOT RUN` |
 | `OUTCOME_UNKNOWN` | A side effect may have happened, but its result is not known | `RECONCILING` only |
-| `RECONCILING` | The Agent is checking authoritative system state and existing evidence | `OBSERVATION_RECORDED`, `OUTCOME_UNKNOWN`, `BLOCKED`, or a justified `RUNNING` |
+| `RECONCILING` | The Agent is checking authoritative system state and existing evidence | `OBSERVATION_RECORDED`, `OUTCOME_UNKNOWN`, or a justified `RUNNING` |
 | `OBSERVATION_RECORDED` | The corresponding observation has been appended to the event journal | Terminal for this attempt |
 | `BLOCKED` | Execution cannot proceed because a required condition is unavailable | Terminal for this attempt |
 | `NOT RUN` | The attempt was deliberately not executed | Terminal for this attempt |
@@ -38,8 +38,9 @@ When a create/update/submit request times out or the browser disconnects after a
 1. Move `RUNNING -> OUTCOME_UNKNOWN` and stop dependent writes.
 2. Move `OUTCOME_UNKNOWN -> RECONCILING`.
 3. Query authoritative state using the exact scenario/business key and relevant intent/run identifier. Inspect existing evidence and server state.
-4. If the side effect is found, verify its actual state and append the observation; then move to `OBSERVATION_RECORDED`.
+4. If the side effect is found, verify its actual state and append the observation; then move to `OBSERVATION_RECORDED` with a reason beginning `verified_and_recorded:`.
 5. If the outcome remains ambiguous, return to `OUTCOME_UNKNOWN`. Do not replay the request.
+6. Mark `OBSERVATION_RECORDED` from `RUNNING` only after the matching event was appended, using a reason beginning `event_recorded:`. Do not close an unresolved `RECONCILING` state as BLOCKED; keep it `OUTCOME_UNKNOWN` until authoritative evidence resolves it.
 6. Resume `RUNNING` only when the reconciliation reason begins with `confirmed_not_committed:` (authoritative evidence that no commit occurred) or `idempotent_retry:` (a documented idempotency guarantee that prevents duplicate side effects).
 
 A missing item in a potentially stale list is not proof that the write did not commit.
