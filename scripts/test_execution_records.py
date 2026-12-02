@@ -96,7 +96,8 @@ class ExecutionRecordsTests(unittest.TestCase):
         result, output = self.run_cli([
             'transition', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
             '--run-id', 'fixture-run', '--case-id', 'TC-001', '--step', '1', '--attempt', '1',
-            '--state', 'OBSERVATION_RECORDED', '--reason', 'event_recorded: claimed event'
+            '--state', 'OBSERVATION_RECORDED', '--reason', 'event_recorded: claimed event',
+            '--assessment', str(self.assessment_path)
         ])
         self.assertEqual(result, 2)
         self.assertIn('--events', output)
