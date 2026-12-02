@@ -99,7 +99,7 @@ python -m unittest discover -s scripts -p 'test_*.py' -v
 - [结果契约](references/results.md)：事件、检查项、证据和计划绑定规则。
 - [执行生命周期](references/execution-lifecycle.md)：Agent 执行状态机、崩溃后事件对账、未知结果恢复与 attempt 约束。
 - [质量报告](references/quality-report.md)：报告结构、质量判断与收尾。
-- [行为验证](references/behavior-validation.md)：隔离合成场景与验证边界。
+- [行为验证](references/behavior-validation.md)：隔离合成场景、Agent 独立评测和 9.5/10 验收标准。
 - [CHANGELOG](CHANGELOG.md)：正式版本和未发布改进记录。
 
 ## 版本与贡献
