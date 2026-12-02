@@ -1,0 +1,36 @@
+# Local environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+node_modules/
+.DS_Store
+Thumbs.db
+
+# Task inputs, generated evidence and browser state
+work/
+outputs/
+.playwright-mcp/
+playwright-report/
+test-results/
+.auth/
+auth/
+storage-state*.json
+storageState*.json
+manifest.json
+events.jsonl
+execution-results.json
+execution-context.json
+writeback-plan.json
+test-data.json
+*.log
+*.har
+trace.zip
+
+# Credentials and local configuration
+.env
+.env.*
+*.pem
+*.key
+.idea/
+.vscode/

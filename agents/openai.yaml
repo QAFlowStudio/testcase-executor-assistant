@@ -1,0 +1,4 @@
+interface:
+  display_name: "Playwright UI 用例执行"
+  short_description: "探索授权范围内的依赖功能并准备测试数据，通过 Playwright UI 执行、回填和报告"
+  default_prompt: "请使用 $testcase-executor-assistant，在授权范围内探索依赖功能、准备实际测试数据并通过 Playwright UI 执行用例，按本次要求保留或清理数据，回填结果并交付报告和证据。"
