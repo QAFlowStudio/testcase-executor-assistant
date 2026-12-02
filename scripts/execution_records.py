@@ -959,6 +959,70 @@ def validate_lifecycle_scope(ledger_path, manifest):
     return states
 
 
+
+def build_resume_plan(manifest, assessment, states, events):
+    """Describe safe next actions without replaying or executing business operations."""
+    state_map = {(item['case_id'], item['step']): item for item in states}
+    event_map = {(item['case_id'], item['step'], item['attempt']): item for item in events}
+    latest_events = {}
+    for event in events:
+        key = (event['case_id'], event['step'])
+        if key not in latest_events or event['attempt'] > latest_events[key]['attempt']:
+            latest_events[key] = event
+    planned = {(item['case_id'], number): item
+               for item in assessment['items'] for number in item['steps']} if assessment else {}
+    rows = []
+    for case in manifest['cases']:
+        for step in case['steps']:
+            key = (case['id'], step['number'])
+            state = state_map.get(key)
+            event = event_map.get((case['id'], step['number'], state['attempt'])) if state else None
+            plan = planned.get(key)
+            decision = plan['decision'] if plan else 'unassessed'
+            if state is None and key in latest_events:
+                event = latest_events[key]
+                action, lifecycle = 'REVIEW_UNTRACKED_EVENT', 'UNTRACKED'
+            elif state is None and decision == 'execute':
+                action, lifecycle = 'INITIALIZE_PENDING', 'UNTRACKED'
+            elif state is None and decision == 'blocked':
+                action, lifecycle = 'RESOLVE_ASSESSMENT_BLOCK', 'UNTRACKED'
+            elif state is None and decision == 'refer':
+                action, lifecycle = 'RECORD_HANDOFF_OR_NOT_RUN', 'UNTRACKED'
+            elif state is None:
+                action, lifecycle = 'ASSESS_BEFORE_EXECUTION', 'UNTRACKED'
+            else:
+                lifecycle = state['state']
+                if lifecycle == 'PENDING':
+                    active_digest = assessment.get('plan_digest') if assessment else None
+                    bound_digest = state.get('plan_digest')
+                    if bound_digest is not None and bound_digest != active_digest:
+                        action = 'PLAN_REVISION_MISMATCH_REQUIRES_NEW_ATTEMPT'
+                    elif active_digest is not None and bound_digest is None:
+                        action = 'LEGACY_UNBOUND_ATTEMPT_REVIEW'
+                    else:
+                        action = 'READY_TO_EXECUTE'
+                elif lifecycle in ('OUTCOME_UNKNOWN', 'RECONCILING', 'RUNNING'):
+                    action = 'RECONCILE_AUTHORITATIVE_STATE_NO_RETRY'
+                elif lifecycle == 'OBSERVATION_RECORDED':
+                    action = 'READ_BUSINESS_VERDICT'
+                elif lifecycle == 'BLOCKED':
+                    action = 'RECHECK_PREREQUISITE_THEN_START_EXPLICIT_NEW_ATTEMPT'
+                else:
+                    action = 'REQUIRES_EXPLICIT_NEW_ATTEMPT'
+            rows.append({
+                'case_id': case['id'], 'step': step['number'],
+                'attempt': state['attempt'] if state else event['attempt'] if event else None,
+                'lifecycle_state': lifecycle, 'assessment_decision': decision,
+                'next_action': action,
+                'business_status': event.get('status') if event else None,
+                'plan_digest': state.get('plan_digest') if state else event.get('plan_digest') if event else None,
+            })
+    counts_by_action = {}
+    for row in rows:
+        counts_by_action[row['next_action']] = counts_by_action.get(row['next_action'], 0) + 1
+    return {'run_id': manifest['run_id'], 'steps': rows, 'action_counts': counts_by_action,
+            'automatic_business_retries': 0}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1025,6 +1089,11 @@ def main():
     reconcile.add_argument('--manifest', required=True)
     reconcile.add_argument('--events', required=True)
     reconcile.add_argument('--assessment')
+    resume = commands.add_parser('resume', help='Reconcile and report safe next actions without executing business operations')
+    resume.add_argument('--ledger', required=True)
+    resume.add_argument('--manifest', required=True)
+    resume.add_argument('--events', required=True)
+    resume.add_argument('--assessment')
     args = parser.parse_args()
     try:
         require(getattr(args, "header_row", 1) >= 1, "Header row must be positive")
@@ -1081,7 +1150,7 @@ def main():
                     "Execution lifecycle run_id must match manifest")
             states = validate_lifecycle_scope(args.ledger, manifest)
             result = {"states": states}
-        elif args.command == 'reconcile':
+        elif args.command in ('reconcile', 'resume'):
             manifest = read_json(Path(args.manifest))
             check_sources(manifest)
             validate_lifecycle_scope(args.ledger, manifest)
@@ -1091,7 +1160,11 @@ def main():
             # An absent journal means no durable observation is available; interrupted
             # RUNNING/RECONCILING attempts must become unknown, never silently retried.
             events = load_events(event_path if event_path.is_file() else None, manifest, assessment)
-            result = reconcile_event_journal(args.ledger, manifest['run_id'], events)
+            reconciliation = reconcile_event_journal(args.ledger, manifest['run_id'], events)
+            result = reconciliation if args.command == 'reconcile' else {
+                'reconciliation': reconciliation,
+                **build_resume_plan(manifest, assessment,
+                                    current_states(args.ledger, manifest['run_id']), events)}
         else:
             result = {"prepare": prepare, "append": append_events, "validate": validate, "report": report,
                       "assess": assess, 'review-template': review_template}[args.command](args)
