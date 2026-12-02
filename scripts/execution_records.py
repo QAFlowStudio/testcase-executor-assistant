@@ -639,8 +639,11 @@ def render_report(manifest, results, stats, context=None, assessment=None):
         c = stats[key]
         lines.append(f"| {label} | {total} | {c['PASS']} | {c['FAIL']} | {c['BLOCK']} | {c['NOT RUN']} |")
     lines += ["", f"用例通过率 PASS/(PASS+FAIL)：{stats['pass_rate']}。"
-              f"本轮判定完成比例 (PASS+FAIL)/纳入用例：{stats['completion_rate']}。", "",
-              f"未纳入本轮的源用例：{', '.join(manifest['excluded_case_ids']) or '无'}。", "",
+              f"本轮判定完成比例 (PASS+FAIL)/纳入用例：{stats['completion_rate']}。", ""]
+    if stats.get('execution_states'):
+        lines += ["执行过程状态（独立于业务结论）：" +
+                  json.dumps(stats['execution_states'], ensure_ascii=False) + "。", ""]
+    lines += [f"未纳入本轮的源用例：{', '.join(manifest['excluded_case_ids']) or '无'}。", "",
               f"适配分析建议移交的步骤：{stats.get('referred_steps', 0)}；"
               f"缺条件的步骤：{stats.get('assessment_blocked_steps', 0)}；二者均保留在总量中。", "",
               f"实际已判定步骤层级：{json.dumps(stats.get('executed_methods', {}), ensure_ascii=False)}。", "",
@@ -654,15 +657,16 @@ def render_report(manifest, results, stats, context=None, assessment=None):
     for c in results:
         lines += ["", f"### {c['id']}：{c['title']}", "",
                   f"前提：{'；'.join(c['preconditions']) or '未声明'}", "",
-                  "| 步骤 | 动作 | 预期 | 状态 | 实际层 | 实际/原因 | 证据 |",
-                  "| ---: | --- | --- | --- | --- | --- | --- |"]
+                  "| 步骤 | 动作 | 预期 | 业务结论 | 执行过程状态 | 实际层 | 实际/原因 | 证据 |",
+                  "| ---: | --- | --- | --- | --- | --- | --- | --- |"]
         for s in c["steps"]:
             links = evidence_links(s["evidence"])
             actual = s["actual"]
             if s.get("comparison_basis"):
                 actual += "；判定依据：" + s["comparison_basis"]
             lines.append(f"| {s['number']} | {escape(s['action'])} | {escape(s['expected'])} | "
-                         f"{s['status']} | {s.get('method', 'web_ui')} | {escape(actual)} | {links} |")
+                         f"{s['status']} | {escape(s.get('execution_state', '—'))} | "
+                         f"{s.get('method', 'web_ui')} | {escape(actual)} | {links} |")
     lines += ["", "## 执行前适配结论", ""]
     if assessment:
         lines.append(assessment_markdown(assessment).split("\n", 1)[1])
