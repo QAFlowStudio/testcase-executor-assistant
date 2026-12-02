@@ -846,12 +846,31 @@ def validate(args):
     assessment = load_assessment(Path(args.assessment).resolve() if getattr(args, "assessment", None) else None, manifest)
     event_path = Path(args.events).resolve() if args.events else None
     events = load_events(event_path, manifest, assessment)
-    results = current_results(manifest, events, assessment)
+    lifecycle_path = getattr(args, 'lifecycle', None)
+    lifecycle_states, lifecycle_reconciliation = [], None
+    if lifecycle_path:
+        validate_lifecycle_scope(lifecycle_path, manifest)
+        lifecycle_reconciliation = reconcile_event_journal(lifecycle_path, manifest['run_id'], events)
+        lifecycle_states = current_states(lifecycle_path, manifest['run_id'])
+    results = current_results(manifest, events, assessment, lifecycle_states)
     read_context(Path(args.context).resolve(), manifest) if getattr(args, "context", None) else None
     review_path = getattr(args, 'review', None)
     review = read_review(read_json(Path(review_path)), manifest, events, results, assessment) if review_path else None
+    final_requested = getattr(args, 'final', False)
+    if lifecycle_path and final_requested:
+        active = [item for item in lifecycle_states
+                  if item['state'] in ('PENDING', 'RUNNING', 'OUTCOME_UNKNOWN', 'RECONCILING')]
+        untracked = [(case['id'], step['number']) for case in results for step in case['steps']
+                     if step.get('execution_state') in ('UNTRACKED', 'NOT RUN IN CURRENT CASE ATTEMPT')]
+        require(not active and not untracked,
+                "Cannot finalize: lifecycle has unresolved or untracked steps; run resume and resolve every current case attempt")
+    lifecycle_summary = None
+    if lifecycle_path:
+        lifecycle_summary = {'reconciliation': lifecycle_reconciliation,
+                             'states': lifecycle_states}
     return {"valid": True, "observations": len(events), 'observations_digest': observation_fingerprint(manifest, events, assessment),
-            'closure': closure(results, review, getattr(args, 'final', False), getattr(args, 'stopped', False)),
+            'closure': closure(results, review, final_requested, getattr(args, 'stopped', False)),
+            **({"execution_lifecycle": lifecycle_summary} if lifecycle_summary is not None else {}),
             **execution_summary(results)}
 
 
