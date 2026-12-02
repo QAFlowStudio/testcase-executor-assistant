@@ -40,7 +40,8 @@ metadata:
 - 同一个 run 的 `events.jsonl` 与 `execution-context.json` 均采用单写入者策略：共享执行记录或准备数据前，先确认没有其他 Agent/进程同时修改同一上下文/场景别名；不要并发启动多个写入者。公共准备辅助函数本身不提供跨进程锁；需要并发时由项目实现锁或业务侧幂等键。
 - 追加工具会先校验完整的新日志，再通过同目录临时文件原子替换发布，避免半条 JSON 记录被当作有效结果。写入失败时保留原日志并调查原因，不手工拼接或修补不完整行。
 - `events.jsonl.lock` 包含持锁 PID、创建时间、run_id 和日志路径，供故障排查。若锁文件残留，先核实 PID/主机/进程及共享存储状态；不能仅凭锁文件年龄或 PID 不存在就自动删除。确认无活动写入者后，才可按项目运维约定清理陈旧锁并重试。
-- 记录文件原子写入不等于业务动作原子化。创建/更新请求结果未知时仍先查询实际状态，禁止盲目重试。
+- 每个正式执行的 case/step/attempt 使用独立的 `execution-state.json` 生命周期台账，按 [执行生命周期](references/execution-lifecycle.md) 记录 `PENDING → RUNNING → ...`。它描述 Agent 执行过程，不代表业务 PASS/FAIL；只有对应观察事件成功追加后才能标记 `OBSERVATION_RECORDED`。
+- 写入结果未知时必须转为 `OUTCOME_UNKNOWN`，随后进入 `RECONCILING`。未经权威查询确认不得新建 attempt；只有 `confirmed_not_committed:` 或 `idempotent_retry:` 有依据时才允许从核实状态恢复执行。新 attempt 必须从 `PENDING` 开始，前一 attempt 必须已终结。- 记录文件原子写入不等于业务动作原子化。创建/更新请求结果未知时仍先查询实际状态，禁止盲目重试。
 - 前置数据创建必须先持久化 `creation_pending` 写前意图，再发业务写请求。请求超时后保留意图，续跑必须使用按场景别名/唯一键及意图ID精确定位的查询；禁止用无作用域列表或第一条结果恢复。唯一匹配对象经验证后转为 `verified`；零条或多条匹配均保持阻塞，不自动再次创建。创建返回对象但验证失败时保留实际 ID，标记 `verification_pending`。
 
 ## 执行
@@ -62,7 +63,7 @@ metadata:
 
 每例核实前提并建立符合计划的起点，按选定层操作一步、核对预期并即时落盘。UI 保存/创建后核对列表、详情或刷新后的最终状态；API 不只看 HTTP 200，要核对契约、业务码、内容及必要的后续状态。
 
-用 `append --assessment <计划> --input <UTF-8 JSON>` 追加事件，记录原预期检查、分层实际观察和证据；工具绑定计划版本及证据摘要，见 [结果契约](references/results.md)。组合步骤的必要UI/API检查各自可追溯，综合证据可共享；观察标志不能代替实际断言。不要按换行机械拆预期或新增无来源检查。
+用 `transition --ledger <execution-state.json> --run-id <run> --case-id <用例> --step <步骤> --attempt <次数> --state <状态> --reason <依据>` 更新执行生命周期；用 `state --ledger <execution-state.json> --run-id <run>` 查看当前状态。再用 `append --assessment <计划> --input <UTF-8 JSON>` 追加业务观察事件，记录原预期检查、分层实际观察和证据；工具绑定计划版本及证据摘要，见 [结果契约](references/results.md)。组合步骤的必要UI/API检查各自可追溯，综合证据可共享；观察标志不能代替实际断言。不要按换行机械拆预期或新增无来源检查。
 
 判定区分业务含义与精确展示要求；语义等价且有来源依据时，展示差异记 observation；预期不明影响判断时 BLOCK，不能擅自改断言或扩成多条已确认产品缺陷。
 
