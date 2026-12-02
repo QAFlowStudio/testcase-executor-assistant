@@ -126,7 +126,7 @@ class ExecutionStateTests(unittest.TestCase):
     def test_crash_reconciliation_reports_untracked_legacy_event(self):
         self.move("PENDING")
         events = [{"run_id": "synthetic-run", "case_id": "TC-SYN-1",
-                   "step": 1, "attempt": 1, "status": "PASS"}]
+                   "step": 1, "attempt": 2, "status": "PASS"}]
         result = reconcile_event_journal(self.ledger, "synthetic-run", events)
         self.assertEqual(result["warnings"][0]["untracked_events"][0]["case_id"], "TC-SYN-1")
 
