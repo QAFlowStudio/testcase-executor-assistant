@@ -1046,10 +1046,11 @@ def main():
                     require(plan_item['decision'] == 'execute',
                             "Only an execute-approved assessment step may enter PENDING/RUNNING")
                 if plan_item['decision'] == 'refer':
-                    require(args.state == 'NOT RUN', "Referred assessment steps must remain NOT RUN")
+                    require(args.state in ('NOT RUN', 'OBSERVATION_RECORDED'),
+                            "Referred assessment steps cannot enter PENDING/RUNNING")
                 if plan_item['decision'] == 'blocked':
-                    require(args.state in ('BLOCKED', 'NOT RUN'),
-                            "Blocked assessment steps cannot enter execution")
+                    require(args.state in ('BLOCKED', 'NOT RUN', 'OBSERVATION_RECORDED'),
+                            "Blocked assessment steps cannot enter PENDING/RUNNING")
             current = next((item for item in current_states(args.ledger, args.run_id)
                             if item['case_id'] == args.case_id and item['step'] == args.step), None)
             if current and current['attempt'] == args.attempt:
