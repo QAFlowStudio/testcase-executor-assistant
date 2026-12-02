@@ -156,6 +156,26 @@ class ExecutionRecordsTests(unittest.TestCase):
         self.assertEqual(result, 2)
         self.assertIn('outside manifest', output)
 
+    def test_cli_cannot_start_a_step_blocked_by_assessment(self):
+        items = [{'case_id': case['id'], 'steps': [step['number'] for step in case['steps']],
+                  'decision': 'execute', 'route': 'web_ui',
+                  'reason': 'synthetic execution scope', 'basis': 'synthetic approved test contract'}
+                 for case in self.manifest['cases']]
+        items[0].update(decision='blocked', route='undetermined',
+                        recommended_owner='synthetic owner',
+                        next_action='resolve synthetic prerequisite')
+        self.make_assessment(items)
+        ledger = self.root / 'blocked-ledger.json'
+        result, output = self.run_cli([
+            'transition', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--assessment', str(self.assessment_path), '--run-id', 'fixture-run',
+            '--case-id', 'TC-001', '--step', '1', '--attempt', '1',
+            '--state', 'PENDING', '--reason', 'synthetic attempt'
+        ])
+        self.assertEqual(result, 2)
+        self.assertIn('Only an execute-approved', output)
+        self.assertEqual(current_states(ledger, 'fixture-run'), [])
+
     def test_cli_refuses_recorded_state_without_event_journal(self):
         ledger = self.lifecycle_ledger()
         result, output = self.run_cli([
