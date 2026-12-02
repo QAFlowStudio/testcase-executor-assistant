@@ -818,7 +818,7 @@ def execution_summary(results):
     shared = {s["shared_observation_id"] for c in results for s in c["steps"] if s.get("shared_observation_id")}
     step_counts = counts([s['status'] for c in results for s in c['steps']])
     step_total = sum(step_counts.values())
-    return {"cases": case_counts,
+    summary = {"cases": case_counts,
             "steps": counts([s["status"] for c in results for s in c["steps"]]),
             "pass_rate": f"{case_counts['PASS'] / judged:.1%}" if judged else "N/A",
             "completion_rate": f"{judged / len(results):.1%}" if results else "N/A",
@@ -832,6 +832,11 @@ def execution_summary(results):
             "assessment_blocked_steps": sum(s.get("assessment", {}).get("decision") == "blocked" for c in results for s in c["steps"]),
             "executed_methods": dict(Counter(s.get("method", "web_ui") for c in results for s in c["steps"]
                                              if s["status"] in ("PASS", "FAIL")))}
+    lifecycle_counts = Counter(s.get('execution_state') for case in results for s in case['steps']
+                               if s.get('execution_state'))
+    if lifecycle_counts:
+        summary['execution_states'] = dict(lifecycle_counts)
+    return summary
 
 
 def validate(args):
