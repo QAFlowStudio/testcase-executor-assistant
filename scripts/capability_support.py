@@ -43,7 +43,7 @@ def ensure_object(*, capability, alias, case_ids, find, create, verify, context,
             require(record is not None,
                     'Creation outcome remains unknown; keep the pending intent and confirm server-side state before any retry')
         else:
-            record = find(previous.get('id') if previous and previous.get('id') else None)
+            record = find(alias=alias, known_id=previous.get('id') if previous and previous.get('id') else None)
         if record is None:
             require(not previous, 'A prior creation is pending or its known object disappeared; reconcile actual state before another create')
             require(allow_create, 'Missing data: creation is not enabled for this authorized scope')
