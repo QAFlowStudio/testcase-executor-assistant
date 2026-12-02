@@ -25,13 +25,13 @@ python scripts/execution_records.py transition --ledger work/execution-state.jso
 python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state RUNNING --reason "starting planned UI observation"
 # Execute and capture actual evidence.
 # Append the validated observation to events.jsonl.
-python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state OBSERVATION_RECORDED --reason "matching event appended and validated"
+python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state OBSERVATION_RECORDED --reason "event_recorded: matching event appended and validated" --events work/events.jsonl
 python scripts/execution_records.py state --ledger work/execution-state.json --manifest work/manifest.json --run-id RUN-001
 # After interruption, validate the journal and reconcile the lifecycle ledger.
 python scripts/execution_records.py reconcile --ledger work/execution-state.json --manifest work/manifest.json --events work/events.jsonl --assessment work/assessment.json
 ```
 
-Use `BLOCKED` or `NOT RUN` from `PENDING`/ `RUNNING` only with a concrete reason. Do not mark an observation recorded until its event has been successfully appended.
+Use `BLOCKED` or `NOT RUN` from `PENDING`/ `RUNNING` only with a concrete reason. The CLI requires `--events` when marking an observation recorded and validates the complete journal plus the exact case/step/attempt match. A reason prefix alone is not accepted as proof. Do not mark an observation recorded until its event has been successfully appended.
 
 ## Unknown outcomes and recovery
 
