@@ -65,7 +65,7 @@ metadata:
 
 每例核实前提并建立符合计划的起点，按选定层操作一步、核对预期并即时落盘。UI 保存/创建后核对列表、详情或刷新后的最终状态；API 不只看 HTTP 200，要核对契约、业务码、内容及必要的后续状态。
 
-用 `transition --ledger <execution-state.json> --manifest <manifest.json> --run-id <run> --case-id <用例> --step <步骤> --attempt <次数> --state <状态> --reason <依据>` 更新执行生命周期；用 `state --ledger <execution-state.json> --manifest <manifest.json> --run-id <run>` 查看当前状态；中断恢复后用 `reconcile --ledger <execution-state.json> --manifest <manifest.json> --events <events.jsonl> --assessment <assessment.json>` 对账。对账只使用通过结果契约校验的事件，不会猜测未知业务结果。再用 `append --assessment <计划> --input <UTF-8 JSON>` 追加业务观察事件，记录原预期检查、分层实际观察和证据；工具绑定计划版本及证据摘要，见 [结果契约](references/results.md)。组合步骤的必要UI/API检查各自可追溯，综合证据可共享；观察标志不能代替实际断言。不要按换行机械拆预期或新增无来源检查。
+用 `transition --ledger <execution-state.json> --manifest <manifest.json> --run-id <run> --case-id <用例> --step <步骤> --attempt <次数> --state <状态> --reason <依据>` 更新执行生命周期；标记 `OBSERVATION_RECORDED` 时还必须提供 `--events <events.jsonl>`，并由工具校验准确匹配的已落盘事件；用 `state --ledger <execution-state.json> --manifest <manifest.json> --run-id <run>` 查看当前状态；中断恢复后用 `reconcile --ledger <execution-state.json> --manifest <manifest.json> --events <events.jsonl> --assessment <assessment.json>` 对账。对账只使用通过结果契约校验的事件，不会猜测未知业务结果。再用 `append --assessment <计划> --input <UTF-8 JSON>` 追加业务观察事件，记录原预期检查、分层实际观察和证据；工具绑定计划版本及证据摘要，见 [结果契约](references/results.md)。组合步骤的必要UI/API检查各自可追溯，综合证据可共享；观察标志不能代替实际断言。不要按换行机械拆预期或新增无来源检查。
 
 判定区分业务含义与精确展示要求；语义等价且有来源依据时，展示差异记 observation；预期不明影响判断时 BLOCK，不能擅自改断言或扩成多条已确认产品缺陷。
 
