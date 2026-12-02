@@ -47,6 +47,10 @@ When a create/update/submit request times out or the browser disconnects after a
 
 A missing item in a potentially stale list is not proof that the write did not commit.
 
+## Assessment revision binding
+
+When the assessment has a `plan_digest`, the first lifecycle transition of an attempt records that digest. All later transitions in the same attempt must retain it. A changed plan revision cannot be attached midway through an attempt; close the old attempt safely and start a sequential new attempt under the new approved revision. The event journal's plan digest must match the lifecycle attempt when the latter is bound. Legacy attempts without a digest remain readable and are not silently assigned a new revision.
+
 ## Attempts and immutability
 
 - Attempt numbers start at 1 and increase sequentially for each case/step.
