@@ -1,6 +1,8 @@
 """Synthetic execution lifecycle tests; no browser or business service is invoked."""
 import json
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 
@@ -196,6 +198,24 @@ class ExecutionStateTests(unittest.TestCase):
                    plan_digest="sha256:plan-b")
         self.assertEqual(current_states(self.ledger, "synthetic-run")[0]["plan_digest"],
                          "sha256:plan-b")
+
+    def test_two_concurrent_writers_cannot_lose_ledger_updates(self):
+        barrier = threading.Barrier(2)
+        def writer():
+            barrier.wait()
+            try:
+                transition(self.ledger, run_id="synthetic-run", case_id="TC-SYN-1",
+                           step=1, attempt=1, state="PENDING", reason="synthetic concurrent writer")
+                return "success"
+            except (FileExistsError, ValueError):
+                return "rejected"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: writer(), range(2)))
+        self.assertEqual(results.count("success"), 1)
+        self.assertEqual(results.count("rejected"), 1)
+        history = json.loads(self.ledger.read_text(encoding="utf-8"))["transitions"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["state"], "PENDING")
 
     def test_concurrent_writer_lock_is_respected(self):
         lock = self.ledger.with_name(self.ledger.name + ".lock")
