@@ -1134,7 +1134,7 @@ def main():
     ana.add_argument('--previous')
     ana.add_argument('--events', help='Required on revisions once observation journal exists')
     rev = commands.add_parser('review-template', help='Create an observation-bound draft; Agent supplies quality judgment')
-    for name in ('manifest', 'assessment', 'events', 'out'):
+    for name in ('manifest', 'assessment', 'events', 'out', 'lifecycle'):
         rev.add_argument('--' + name, required=name in ('manifest', 'assessment', 'out'))
     lifecycle = commands.add_parser('transition', help='Record a legal execution lifecycle transition, separate from PASS/FAIL')
     lifecycle.add_argument('--ledger', required=True)
