@@ -85,7 +85,7 @@ def ensure_object(*, capability, alias, case_ids, find, create, verify, context,
     except Exception:
         # Keep the write-ahead intent. If the server committed but the response was
         # lost, the next invocation can discover the object; if not, it must not retry.
-        if created and isinstance(record, dict) and record.get('id') and previous:
+        if isinstance(record, dict) and record.get('id') and previous:
             previous.update(
                 id=str(record['id']),
                 name=record.get('name', ''),
