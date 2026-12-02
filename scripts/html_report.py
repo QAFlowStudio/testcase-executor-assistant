@@ -16,9 +16,10 @@ def table(headers, rows):
             + '</tbody></table></div>')
 
 
-def evidence_html(filename):
-    path = Path(filename).resolve()
-    link = '<a href="' + h(path.as_uri()) + '">' + h(path.name) + '</a>'
+def evidence_html(filename, root=None):
+    raw_path = Path(filename)
+    path = ((root / raw_path) if root is not None and not raw_path.is_absolute() else raw_path).resolve()
+    link = '<a href="' + h(raw_path.as_posix() if not raw_path.is_absolute() else path.as_uri()) + '">' + h(path.name) + '</a>'
     if not path.is_file():
         return '<p>证据不可用：' + h(path.name) + '</p>'
     if path.suffix.lower() in ('.png', '.jpg', '.jpeg') and path.stat().st_size <= 5 * 1024 * 1024:
@@ -36,7 +37,7 @@ def evidence_html(filename):
     return '<p>' + link + '（单独文件；交付时核对可访问性）</p>'
 
 
-def render_html(data):
+def render_html(data, evidence_root=None):
     """All counts and states come from the validated canonical JSON, not a second result algorithm."""
     stats, cases = data['summary'], data['cases']
     state_rows = [(name, sum(stats[key].values()), *(stats[key][s] for s in ('PASS', 'FAIL', 'BLOCK', 'NOT RUN')))
@@ -46,18 +47,29 @@ def render_html(data):
                 '<title>测试用例执行报告</title><style>' + STYLE + '</style></head><body><main>',
                 '<header><p class="eyebrow">UI + API · 真实观察汇总</p><h1>测试用例执行报告</h1>',
                 '<p>运行：' + h(data['run_id']) + ' · 目标：' + h(data['base_url']) + '</p></header>',
+                '<section><h2>执行收尾与质量判断</h2>', review_html(data), '</section>',
                 '<section><h2>执行概况</h2>',
                 table(('层级', '纳入总量', 'PASS', 'FAIL', 'BLOCK', 'NOT RUN'), state_rows),
-                '<p>用例通过率：<b>' + h(stats['pass_rate']) + '</b> · 判定完成比例：<b>' + h(stats['completion_rate']) + '</b></p>',
+                '<p>用例通过率：<b>' + h(stats['pass_rate']) + '</b> · 用例已有结论比例：<b>' + h(stats['completion_rate'])
+                + '</b> · 步骤已判定比例：<b>' + h(stats.get('step_judgment_rate', '旧记录未统计')) + '</b></p>',
                 '<p>当前失败组：' + h(stats.get('failure_groups', 0)) + ' · 差异观察组：' + h(stats.get('observation_groups', 0))
                 + ' · 建议移交步骤：' + h(stats.get('referred_steps', 0)) + '</p>',
-                '<p class="note">通过率 = PASS / (PASS + FAIL)；判定完成比例 = (PASS + FAIL) / 全部纳入用例。'
+                '<p class="note">通过率 = PASS / (PASS + FAIL)；用例已有结论比例 = (PASS + FAIL) / 全部纳入用例；步骤比例使用全部纳入步骤为分母。'
                 '未测、阻塞、移交仍在总量中；没有 FAIL 不等于充分执行或具备发布条件。统计依据已记录的最新 attempt，报告生成不重放业务。</p>',
                 '<p>实际已判定步骤层级：' + h(json.dumps(stats.get('executed_methods', {}), ensure_ascii=False)) + '</p>']
     if data.get('excluded_case_ids'):
         sections.append('<p>未纳入本轮：' + h(', '.join(data['excluded_case_ids'])) + '</p>')
     if data.get('workbook_delivery') == 'pending':
         sections.append('<p class="pending">Excel 执行副本尚待生成：当前仅提供回填计划。</p>')
+    if stats.get('legacy_unbound_observations'):
+        sections.append('<p class="pending">旧版未绑定证据摘要的观察：' + h(stats['legacy_unbound_observations']) + '条；不虚构历史摘要。</p>')
+    for field, title in (('module', '按模块'), ('priority', '按原优先级')):
+        groups = sorted({c.get(field) or '未提供' for c in cases})
+        sections.append('<details><summary>' + title + '查看失败与未测</summary>'
+                        + table(('分组', '总量', 'FAIL', 'BLOCK', 'NOT RUN'),
+                                [(group, sum((c.get(field) or '未提供') == group for c in cases),
+                                  *(sum((c.get(field) or '未提供') == group and c['status'] == status for c in cases)
+                                    for status in ('FAIL', 'BLOCK', 'NOT RUN'))) for group in groups]) + '</details>')
     sections += ['</section><section><h2>失败与待判断事项</h2>']
     issues = []
     for case in cases:
@@ -65,10 +77,13 @@ def render_html(data):
             if step['status'] in ('FAIL', 'BLOCK', 'NOT RUN') or step.get('observation'):
                 assessment = step.get('assessment', {})
                 observation = step.get('observation', {})
+                open_item = next((i for i in (data.get('quality_review') or {}).get('open_items', [])
+                                  if {'case_id': case['id'], 'step': step['number']} in i['refs']), {})
                 issues.append((case['id'] + ' ' + case['title'], step['number'], step['status'],
                                step.get('defect_id', observation.get('id', '—')),
-                               observation.get('description', ''), step['actual'], step.get('reason', ''),
-                               assessment.get('recommended_owner', ''), assessment.get('next_action', '')))
+                               observation.get('description', ''), step['actual'], open_item.get('description', step.get('reason', '')),
+                               open_item.get('owner', assessment.get('recommended_owner', '')),
+                               open_item.get('next_action', assessment.get('next_action', ''))))
     sections.append(table(('原用例', '步骤', '状态', '分组/观察', '差异/口径', '实际/现象', '原因', '建议负责人', '下一步'), issues)
                     if issues else '<p>未记录当前失败或未判定步骤；需求覆盖和剩余业务风险仍需结合来源审核。</p>')
     sections += ['</section><section><h2>全部原用例</h2><div class="filters">',
@@ -84,22 +99,59 @@ def render_html(data):
         sections.append(table(('步骤', '动作', '原预期', '状态', '实际层', '实际/原因', '判定依据'),
                               [(s['number'], s['action'], s['expected'], s['status'], s.get('method', 'none'),
                                 s['actual'], s.get('comparison_basis', '')) for s in case['steps']]))
+        for step in case['steps']:
+            if step.get('unobserved_required_layers'):
+                sections.append('<p class="pending">步骤' + h(step['number']) + '因已观察失败形成结论；尚未观察的必要层：'
+                                + h(', '.join(step['unobserved_required_layers'])) + '。不代表组合验证完整执行。</p>')
+        check_rows = []
+        for step in case['steps']:
+            expected = {c['id']: c for c in step.get('assessment', {}).get('checks', []) if c['step'] == step['number']}
+            for check in step.get('checks', []):
+                observations = check.get('observations', [])
+                check_rows.append((step['number'], check['id'], expected.get(check['id'], {}).get('expected_ref', ''),
+                                   check['status'], check['actual'],
+                                   '\n'.join(o['layer'] + ': ' + o['actual'] + '；证据：' + ', '.join(o['evidence']) for o in observations)))
+        if check_rows:
+            sections.append(table(('步骤', '检查', '原预期引用', '状态', '实际', '分层观察与证据'), check_rows))
         history = case.get('history', [])
         sections.append('<details><summary>观察与复测历史（' + h(len(history)) + '条）</summary>'
                         + table(('attempt', '步骤', '状态', '层', '观察时间', '实际'),
                                 [(e['attempt'], e['step'], e['status'], e.get('method', 'web_ui'), e['observed_at'], e['actual']) for e in history]) + '</details>')
         files = sorted({p for entry in [*case['steps'], *history] for p in entry.get('evidence', [])})
-        sections += ['<div class="evidence-list">' + ''.join(evidence_html(p) for p in files) + '</div>', '</details>']
+        sections += ['<div class="evidence-list">' + ''.join(evidence_html(p, evidence_root) for p in files) + '</div>', '</details>']
     sections += ['</section><section><h2>依据、适配与执行限制</h2>']
     for title, value in (('用例来源与摘要', data.get('source', {})),
                          ('Agent 适配分析与移交建议', data.get('assessment') or '旧版运行未记录适配计划'),
                          ('环境、数据与保留策略', data.get('execution_context', {}))):
         sections.append('<details><summary>' + h(title) + '</summary><pre>'
                         + h(json.dumps(value, ensure_ascii=False, indent=2)) + '</pre></details>')
+    sections.append('<details><summary>导出隐私检查与人工复核范围</summary><pre>'
+                    + h(json.dumps(data.get('export_check', {}), ensure_ascii=False, indent=2)) + '</pre></details>')
     sections += ['<p class="note">原预期、证据和适配语义由执行者核实；文件存在性不证明业务断言充分。'
                  '仅执行已有用例不能推导需求全覆盖；质量评估应结合风险、未测范围和证据。报告只向获授权的审核者交付。</p>',
                  '</section></main><script>' + SCRIPT + '</script></body></html>']
     return ''.join(sections)
+
+
+def review_html(data):
+    state = data.get('closure', {})
+    labels = {'running': '执行进行中（阶段报告）', 'incomplete': '执行尚未收尾', 'stopped': '已停止',
+              'finished': '已收尾：全部步骤已有判定', 'finished_with_gaps': '已带缺口收尾：仍有未测/阻塞'}
+    body = '<p class="pending">' + h(labels.get(state.get('state'), '旧记录未声明收尾状态')) + '</p>'
+    if state.get('unexplained_steps'):
+        body += '<p>尚缺具体归因的步骤：' + h(json.dumps(state['unexplained_steps'], ensure_ascii=False)) + '</p>'
+    review = data.get('quality_review')
+    if not review:
+        return body + '<p>质量判断尚未补充；统计与记录不能替代剩余风险评估。</p>'
+    body += '<p><b>' + h(review['summary']) + '</b></p>'
+    for field, title in (('findings', '主要发现'), ('remaining_risks', '剩余风险'), ('evidence_limits', '证据限制'),
+                         ('manual_checks', '建议人工核对'), ('retest_scope', '建议复测'), ('open_items', '未测归因与后续动作')):
+        rows = [(i['description'], '; '.join(r['case_id'] + '/' + str(r['step']) for r in i['refs']),
+                 i.get('owner', ''), i.get('next_action', ''),
+                 json.dumps(i['blocked_by'], ensure_ascii=False) if i.get('blocked_by') else '') for i in review.get(field, [])]
+        if rows:
+            body += '<h3>' + title + '</h3>' + table(('说明', '关联原用例/步骤', '负责人', '下一步', '依赖前步'), rows)
+    return body
 
 
 STYLE = '''

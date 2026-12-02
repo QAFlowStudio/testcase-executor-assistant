@@ -56,6 +56,11 @@ class ExecutionRecordsTests(unittest.TestCase):
                       'decision': 'execute', 'route': 'web_ui',
                       'reason': '合成页面交互验证目标', 'basis': '合成用例及测试页面说明'}
                      for c in self.manifest['cases']]
+        else:
+            items=copy.deepcopy(items)
+            for item in items:
+                # These fixtures change only execution route; explicit check mapping has its own tests below.
+                item.pop('checks', None)
         self.assessment = records.normalize_assessment({'schema_version': 1, 'run_id': 'fixture-run',
                                                        'items': items}, self.manifest)
         records.write_json(self.assessment_path, self.assessment)
@@ -77,6 +82,14 @@ class ExecutionRecordsTests(unittest.TestCase):
         if status in ('BLOCK', 'NOT RUN'):
             value['reason'] = '合成前提不可用'
         value.update(kwargs)
+        if status in ('PASS', 'FAIL') and self.manifest.get('record_protocol', 1) >= 2:
+            item=next(i for i in self.assessment['items'] if i['case_id']==case and step in i['steps'])
+            checks=item.get('checks', [])
+            if checks:
+                value['checks']=[{'id':c['id'],'status':status,'actual':'合成检查实际结果',
+                                 'observations':[{'layer':layer,'actual':'SYNTHETIC layer observation',
+                                                  'evidence':value['evidence']} for layer in c['layers']]}
+                                for c in checks if c['step']==step]
         return value
 
     def append(self, events):
@@ -398,7 +411,7 @@ class ExecutionRecordsTests(unittest.TestCase):
         self.assertEqual(self.report()['cases']['BLOCK'],2)
 
     def test_legacy_run_remains_readable_without_invented_assessment(self):
-        self.manifest.pop('requires_assessment');records.write_json(self.manifest_path,self.manifest)
+        self.manifest.pop('requires_assessment');self.manifest.pop('record_protocol');records.write_json(self.manifest_path,self.manifest)
         self.assessment_path=None
         self.append(self.event())
         result=self.report()

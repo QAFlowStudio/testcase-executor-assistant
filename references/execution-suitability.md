@@ -69,4 +69,6 @@ API 文档不在用户消息里不代表立即移交。可从已授权项目接�
 }
 ```
 
-适配计划不是系统访问授权，不能通过填 execute 来授权外部系统。计划改变时保留旧版及原因；已执行步骤的层或结论改变，建立关联的新 run，不能重写历史记录。用户明确改执行范围时以最新指令为准。
+适配计划不是系统访问授权，不能通过填execute来授权外部系统。新版计划带revision、parent_digest、change_reason和plan_digest；assess生成封存版本与历史链，事件绑定当时版本。旧计划不能手工改reason后沿用摘要。补齐尚未执行步骤的条件可用`--previous/--events`修订并继续；已判定步骤的理由、层、检查或原预期改变需关联新run，不重写历史。用户最新限制优先；移交与补齐的语义始终由Agent判断。
+
+默认每个execute步骤有一个完整原预期检查。只有复合预期确有必要时，Agent显式提供checks：`id / step / expected_ref / layers`，expected_ref忠实引用原预期片段；hybrid的必要检查覆盖两层，不机械要求每项都跑两层。详见[结果契约](results.md)。

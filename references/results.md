@@ -5,15 +5,15 @@
 `manifest.json` 固定本轮源及用例；新运行先用 `assess` 生成逐步骤 `assessment.json`。`events.jsonl` 是只追加的实际观察记录，不用分析结论伪造观察。每行是一个 JSON 对象，UTF-8，不能把密码、cookie、完整 token 或认证文件写进去。
 
 ```json
-{"run_id":"search-20261202-01","case_id":"TC-001","attempt":1,"step":1,"method":"web_ui","status":"PASS","actual":"列表显示1条，名称为示例A","observed_at":"2026-12-02T15:30:00+08:00","ui_observed":true,"evidence":["../../outputs/ui-search-evidence/TC-001-a1-s1.txt"]}
+{"run_id":"search-20261202-01","case_id":"TC-001","attempt":1,"step":1,"method":"web_ui","status":"PASS","actual":"列表显示1条，名称为示例A","observed_at":"2026-12-02T15:30:00+08:00","ui_observed":true,"evidence":["evidence/TC-001-a1-s1.txt"],"checks":[{"id":"expected","status":"PASS","actual":"核对本步全部原预期成立","observations":[{"layer":"web_ui","actual":"本次列表显示匹配记录","evidence":["evidence/TC-001-a1-s1.txt"]}]}]}
 ```
 
 - `case_id` 与 `step` 必须是 manifest 中的真实编号/1 起算步骤；`attempt` 为正整数。
 - `observed_at` 使用带时区的真实观察时间。示例时间仅作格式演示。
 - `status` 只能是 `PASS / FAIL / BLOCK / NOT RUN`。`actual` 为非空的事实/原因，不能只重复预期。
 - `method` 为 `web_ui / api / hybrid / none`。PASS/FAIL 必须符合计划中的 execute 路由；`none` 表示未实测，不能判 PASS/FAIL。旧版事件缺 method 时按 web_ui 回读，新事件明确填写。
-- PASS/FAIL 的 `evidence` 至少有一个已存在、非空的本地文件。web_ui 要求 `ui_observed: true`；api 要求 `api_observed: true`；hybrid 要求两者均为 true，且证据实际支持两层必要断言。API 可使用脱敏请求/响应及断言记录，无需伪造 UI 观察或截图。详见 [API 执行](api-execution.md)。
-- 文件相对路径以 events 文件所在目录为基准，也可用绝对路径。报告会重新核实文件存在，但不能机械证明内容支持判断、实际发生过请求或适配语义正确，执行者仍须核对。
+- PASS/FAIL的evidence至少有一个已存在、非空文件。web_ui要求ui_observed=true，api要求api_observed=true；hybrid PASS要求两者均true并有必要分层检查，hybrid早期FAIL可保留尚未观察层的明确缺口，见下方新版契约。API使用脱敏请求/响应及断言记录，无需截图或伪造UI观察。
+- 文件相对路径以events文件所在目录为基准。append保存每个证据的SHA-256、大小、媒体类型和原位置；validate/report检测内容改变，出现不一致先调查被覆盖证据，不重写旧事件。报告复制为脱敏相对链接并分别保留原始/副本摘要。文件完整性不能证明语义正确，执行者仍须核对。
 - BLOCK/NOT RUN 额外要求非空 `reason`；观察标志按事实记录，不能观察时为 false，evidence 可为空。计划 refer 仅能记 NOT RUN，method 使用 none；计划 blocked 仅能记 BLOCK/NOT RUN。条件补齐后的执行须保留计划修订记录，不能让旧 blocked 计划直接接受 PASS。
 - 可选 `category`：`product / environment / data / authentication / tooling / requirement / dependency / scope / authorization`。FAIL 通常为 product；依据不足时 BLOCK 并解释分类。
 - 可选 `defect_id`、`cleanup`（字符串，记录本例数据恢复情况）。同一失败根因复用 defect_id；不等于已向外部工单系统创建缺陷。
@@ -30,8 +30,18 @@
 API 观察示例（仅为结构示例，不是执行证据）：
 
 ```json
-{"run_id":"sample-run","case_id":"API-001","attempt":1,"step":1,"method":"api","status":"PASS","actual":"HTTP 400，JSON业务码INVALID_PAGE，响应契约及page字段错误断言均通过","observed_at":"2026-12-02T15:30:00+08:00","api_observed":true,"evidence":["evidence/API-001-a1-s1.json"]}
+{"run_id":"sample-run","case_id":"API-001","attempt":1,"step":1,"method":"api","status":"PASS","actual":"HTTP 400且参数错误契约满足预期","observed_at":"2026-12-02T15:30:00+08:00","api_observed":true,"evidence":["evidence/API-001-a1-s1.json"],"checks":[{"id":"expected","status":"PASS","actual":"状态、业务码及字段断言通过","observations":[{"layer":"api","actual":"HTTP 400，业务码INVALID_PAGE，page字段错误","evidence":["evidence/API-001-a1-s1.json"]}]}]}
 ```
+
+## v1.4观察契约与兼容
+
+新manifest带`record_protocol: 2`，新计划schema为2。每个execute步骤默认有`id=expected`的完整原预期检查；复合预期可由Agent在计划中显式映射多个checks，每项引用原预期中的原文片段和所需layers，不能按换行猜拆或增加预期。每个必要检查都有结果，PASS要求全部必要检查PASS；FAIL至少有一项失败，未执行的必要检查保持NOT RUN/BLOCK。hybrid所需UI/API各有实际观察与事件内证据引用，可引用同一份有效综合证据。
+
+组合步骤某层先观察到明确失败时可以FAIL，不强行执行依赖后续层，也不伪造另一层观察。失败检查至少有真实分层证据；工具显式列出unobserved_required_layers，报告说明该结论不代表组合验证完整执行。组合PASS仍要求全部必要层检查通过。
+
+append自动绑定`plan_digest`与`evidence_metadata`，调用者提供真实checks，不能通过工具补造观察。分层观察结构为`layer / actual / evidence`；不能引用该事件外的任意文件。BLOCK/NOT RUN不要求假观察，但需要具体原因。旧版无checks、计划版本或证据摘要的记录可回读，报告标明历史限制，不补造旧字段。
+
+计划在`plans/<digest>.json`存档，事件绑定当时的版本。修改草稿后用`assess --previous <旧计划> --events <日志> --out <新计划>`建立修订；补齐未执行步骤可继续，同一run已判定步骤的理由、层与检查不能事后改写。旧版未版本化运行需关联新run进入新版契约。
 
 ## 汇总与复测
 
@@ -47,6 +57,8 @@ FAIL 后依赖步骤不再执行，保留 NOT RUN；独立断言可继续观察�
 报告保留全部 attempt，标出“先失败后通过”的复测例、历史失败、当前未完整复测、工具修正与环境变更。用户明确只做部分断言时报告实际范围，不把该例聚合为全例通过。
 
 通过率分母仅为有明确判定的 PASS+FAIL，并同时展示本轮总量和 BLOCK/NOT RUN。判定完成比例为 (PASS+FAIL)/全部纳入用例，移交步骤及其用例仍保留在分母中；无明确判定时通过率为 N/A。没有 FAIL 不等于测试通过。不要将用例通过率称为需求覆盖率或发布准入结论。步骤统计与用例统计不可混加；跨角色/浏览器的同编号运行应独立建 run，避免结果相互覆盖。
+
+首页将上述判定比例明确命名为“用例已有结论比例”，同时展示“步骤已判定比例”。例如唯一用例首步FAIL、次步未测，用例已有结论为100%，步骤已判定为50%；不能表述成整例充分执行。
 
 在原预期及来源仅要求业务含义、且存在明确等价依据时，展示别名差异可记 PASS + observation。来源明确要求精确字样时仍可 FAIL；无法确定“精确文字”还是“业务含义”且影响判定时记 BLOCK。不得为了降低失败率事后放宽预期，也不将同一口径歧义复制成多条已确认产品 bug。历史报告保持原结论，规范优化不自动改写已交付运行。
 

@@ -74,6 +74,16 @@ python "$executorSkill\scripts\execution_records.py" assess --manifest '.\work\u
 
 `assess` 只校验结构、完整性和路由组合，输出 `assessment.json` 与 `assessment.md`，不替代分析、不提供授权，也不代表执行。新运行的 append/validate/report 必须传入该计划；源/用例变化使绑定失效。
 
+v1.4新增record_protocol=2。assess输出封存计划与plans摘要存档，execute步骤自动生成完整原预期检查；需要多项检查时由Agent显式映射。PASS/FAIL观察须填checks及分层证据，append自动绑定计划版本和证据摘要，详见[结果契约](results.md)。旧运行继续回读，不能删掉protocol字段绕过新运行要求。
+
+补齐未执行步骤的条件后，新草稿增加change_reason，创建修订而非覆盖原计划：
+
+```powershell
+python "$executorSkill\scripts\execution_records.py" assess --manifest '.\work\ui-search\manifest.json' --input '.\work\ui-search\assessment-r2-draft.json' --previous '.\work\ui-search\assessment.json' --events '.\work\ui-search\events.jsonl' --out '.\work\ui-search\assessment-r2.json'
+```
+
+后续append/validate/report读取新计划。历史观察仍绑定原版本；已判定步骤不能借修订改理由、层或检查，源/环境/原预期实质变化新建关联run。
+
 按计划实际执行 Web UI/API 后，按 [结果契约](results.md) 将当前一条或一批观察写入 UTF-8 `observations.json`。通过正式命令校验并追加，避免控制台编码破坏中文。不要把 JSON 字符串拼进 shell，也不要在调用点另写一套状态汇总器：
 
 ```powershell
@@ -88,6 +98,16 @@ python "$executorSkill\scripts\execution_records.py" report --manifest '.\work\u
 
 报告固定输出 `execution-report.html`、`execution-report.md` 和 `execution-results.json`，有计划时另输出 `assessment.json` 与 `assessment.md`，提供上下文时另输出 `test-data.json`。HTML按“原用例编号 + 原标题”展示全部纳入用例，支持展开、搜索与状态筛选；不会重新执行业务。XLSX 来源始终输出 `writeback-plan.json`，包括源摘要、准确的结果/备注单元格、回填值、所需行高及原筛选/冻结/验证等核对项。报告保留移交与阻塞在总量中，不以缩小分母提高通过率。
 
+收尾前回看未测范围，并基于当前观察补充Agent质量评审。模板不会自动判断质量：
+
+```powershell
+python "$executorSkill\scripts\execution_records.py" review-template --manifest '.\work\ui-search\manifest.json' --assessment '.\work\ui-search\assessment.json' --events '.\work\ui-search\events.jsonl' --out '.\work\ui-search\review.json'
+# Agent填写summary、带case/step引用的评审项和open_items，保留模板提供的observations_digest。
+python "$executorSkill\scripts\execution_records.py" report --manifest '.\work\ui-search\manifest.json' --assessment '.\work\ui-search\assessment.json' --events '.\work\ui-search\events.jsonl' --review '.\work\ui-search\review.json' --final --workbook-mode plan --out-dir '.\outputs\ui-search-final'
+```
+
+无--final为阶段报告；未补评审或未测具体原因则标尚未收尾，仍可生成诊断报告。--stopped明确停止；新观察会让旧评审失效，不能不核实就更新摘要。--review也可传给validate检查引用。HTML/Markdown/JSON使用相同评审输入。
+
 旧版 manifest 未带 `requires_assessment` 时仍可回读历史事件；报告会说明未记录执行前分析。续跑新任务应按当前流程建立关联的新 run，不能借历史兼容跳过本轮分析或补写不存在的历史计划。
 
 - `--workbook-mode plan`：报告与计划生成，执行工作簿仍为 pending。按当前宿主规定的表格工具读取原件并应用计划，完成原生特性对比、重新打开和视觉检查后交付 Excel；不能用改脚本/monkeypatch 伪装成另一条导出路径。
@@ -95,6 +115,6 @@ python "$executorSkill\scripts\execution_records.py" report --manifest '.\work\u
 
 源文件变化、目标为合并格/公式格或源行映射冲突时拒绝回填；解决映射后重试，不修改源文件。缺少执行列或备注列时只报告支持差异及本轮 JSON 结果，不能静默往其他列写入。未选中的历史状态保留，但清楚地从本轮统计排除。
 
-可加 `--bundle` 生成 `execution-bundle.zip`，只收集本轮事件实际引用的证据，并将包内 Markdown/结果 JSON 的证据链接转为相对路径。先完成证据脱敏；不要把所有探索、认证文件或运行目录整包交付。plan 模式的包仍不包含尚未生成的 Excel；由表格工具完成后再整理最终交付包，不能抹去 pending 提示。
+报告目录包含export-check.json及evidence/下的交付副本，只处理实际引用证据。常见敏感字段/文本与个人路径自动处理，原始认证状态不导出；截图和业务敏感内容仍需Agent/人工实际核对。可加--bundle将报告及这些副本收集成execution-bundle.zip，包内链接为相对路径，不收集全部work。二进制trace默认排除，另行审阅。plan模式仍不包含待生成Excel，不能抹去pending提示。交付的assessment/来源经过投影，仅供审核，后续执行继续读取work中的私有封存计划和manifest。
 
 `openpyxl` 不能保证保留所有 Excel 扩展对象、嵌入图形或第三方元数据；复杂工作簿需先判断支持情况，必要时改用可保真的表格工具或单独报告。不得承诺完全保真。用源副本回填，禁止重新调用设计生成器重建整本表格。

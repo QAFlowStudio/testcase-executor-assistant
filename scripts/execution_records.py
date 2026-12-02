@@ -14,6 +14,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 from html_report import render_html
+from record_contracts import (canonical_digest, plan_digest, evidence_metadata, verify_evidence, normalize_checks,
+                              validate_checks, observation_fingerprint, read_review, closure, private_evidence)
+from privacy_export import project_report, sanitize
 
 STATUSES = ("PASS", "FAIL", "BLOCK", "NOT RUN")
 EXECUTION_METHODS = ("web_ui", "api", "hybrid")
@@ -56,7 +59,7 @@ def manifest_fingerprint(manifest):
 
 
 def normalize_assessment(value, manifest):
-    require(isinstance(value, dict) and value.get("schema_version") == 1
+    require(isinstance(value, dict) and value.get("schema_version") in (1, 2)
             and value.get("run_id") == manifest["run_id"], "Assessment schema/run_id mismatch")
     require(isinstance(value.get("items"), list), "Assessment items must be an array")
     expected = {(c["id"], s["number"]) for c in manifest["cases"] for s in c["steps"]}
@@ -77,15 +80,26 @@ def normalize_assessment(value, manifest):
         for key in ("reason", "basis", *(('recommended_owner', 'next_action') if decision != "execute" else ())):
             require(isinstance(item.get(key), str) and item[key].strip(), f"Assessment needs {key}")
         # Whitelist only the public plan fields; private task state is not copied to reports.
-        items.append({key: item[key] for key in ("case_id", "steps", "decision", "route", "reason", "basis",
-                                                "recommended_owner", "next_action") if key in item})
+        normalized = {key: item[key] for key in ("case_id", "steps", "decision", "route", "reason", "basis",
+                                                "recommended_owner", "next_action") if key in item}
+        if decision == 'execute' and (value.get('schema_version') == 2 or manifest.get('record_protocol', 1) >= 2):
+            normalized['checks'] = normalize_checks(item, next(c for c in manifest['cases'] if c['id'] == cid))
+        items.append(normalized)
     require(seen == expected, "Assessment must cover every selected step exactly once")
     decisions = {i["decision"] for i in items}
     overall = ("execute" if decisions == {"execute"} else "partial" if "execute" in decisions else
                "not_recommended" if "refer" in decisions else "blocked")
-    return {"schema_version": 1, "run_id": manifest["run_id"],
+    plan = {"schema_version": 2 if manifest.get('record_protocol', 1) >= 2 or value['schema_version'] == 2 else 1, "run_id": manifest["run_id"],
             "manifest_fingerprint": manifest_fingerprint(manifest),
             "overall": overall, "items": items}
+    if plan['schema_version'] == 2:
+        plan.update(revision=value.get('revision', 1), parent_digest=value.get('parent_digest'),
+                    change_reason=value.get('change_reason', 'Initial Agent assessment'))
+        require(type(plan['revision']) is int and plan['revision'] > 0 and isinstance(plan['change_reason'], str)
+                and plan['change_reason'].strip(), 'Plan revision needs number and change reason')
+        plan['history'] = value.get('history', [])
+        plan['plan_digest'] = plan_digest(plan)
+    return plan
 
 
 def assessment_markdown(plan):
@@ -104,13 +118,42 @@ def assessment_markdown(plan):
 def assess(args):
     manifest = read_json(Path(args.manifest))
     check_sources(manifest)
-    plan = normalize_assessment(read_json(Path(args.input)), manifest)
+    draft = read_json(Path(args.input))
+    previous_path = getattr(args, 'previous', None)
+    existing_journal = Path(args.manifest).resolve().parent / 'events.jsonl'
+    if not previous_path:
+        require(not existing_journal.exists() or existing_journal.stat().st_size == 0,
+                'Existing observations require an assessment revision; supply --previous and --events')
+    if previous_path:
+        previous = load_assessment(Path(previous_path), manifest)
+        require(previous.get('schema_version') == 2, 'Use a linked new run to migrate an unversioned assessment')
+        require(isinstance(draft.get('change_reason'), str) and draft['change_reason'].strip(), 'Revision needs change_reason')
+        draft.update(schema_version=2, revision=previous['revision'] + 1, parent_digest=previous['plan_digest'],
+                     history=[*previous.get('history', []), {k: v for k, v in previous.items() if k != 'history'}])
+        candidate = normalize_assessment(draft, manifest)
+        require(not existing_journal.exists() or getattr(args, 'events', None),
+                'Revision needs --events for the existing journal')
+        if getattr(args, 'events', None):
+            old_events = load_events(Path(args.events).resolve(), manifest, previous)
+            new_items = {(i['case_id'], n): i for i in candidate['items'] for n in i['steps']}
+            old_items = {(i['case_id'], n): i for i in previous['items'] for n in i['steps']}
+            for event in old_events:
+                key = event['case_id'], event['step']
+                if event['status'] in ('PASS', 'FAIL'):
+                    def signature(item, number):
+                        return {**{k: v for k, v in item.items() if k not in ('steps', 'checks')},
+                                'checks': [c for c in item.get('checks', []) if c['step'] == number]}
+                    require(new_items.get(key) and signature(new_items[key], key[1]) == signature(old_items[key], key[1]),
+                            'Observed judged steps cannot be reinterpreted; create a linked new run')
+    plan = normalize_assessment(draft, manifest)
     output = Path(args.out).resolve()
     markdown = output.with_suffix(".md")
     require(output.suffix.lower() == ".json" and not output.exists() and not markdown.exists(),
             "Assessment output must be a new JSON/Markdown pair")
     output.parent.mkdir(parents=True, exist_ok=True)
     write_json(output, plan)
+    if plan.get('schema_version') == 2:
+        archive_plan(output.parent, plan)
     markdown.write_text(assessment_markdown(plan), encoding="utf-8")
     return {"assessment": str(output), "overall": plan["overall"], "steps": sum(len(i["steps"]) for i in plan["items"])}
 
@@ -123,7 +166,30 @@ def load_assessment(path, manifest):
     plan = normalize_assessment(value, manifest)
     require(value.get("manifest_fingerprint") == plan["manifest_fingerprint"],
             "Assessment does not match the current manifest; run assess")
+    if plan.get('schema_version') == 2:
+        require(value.get('plan_digest') == plan['plan_digest'], 'Assessment digest mismatch; never edit a sealed plan')
+        history = plan.get('history')
+        require(isinstance(history, list), 'Assessment history must be an array')
+        parent = None
+        for revision, old in enumerate([*history, plan], 1):
+            require(old.get('revision') == revision and old.get('parent_digest') == parent
+                    and old.get('plan_digest') == plan_digest(old), 'Broken assessment revision history')
+            normalized = normalize_assessment({**old, 'history': []}, manifest)
+            require(normalized['plan_digest'] == old['plan_digest'], 'Historical plan no longer matches the manifest')
+            parent = old['plan_digest']
+        archive = path.parent / 'plans' / (plan['plan_digest'] + '.json')
+        if archive.exists():
+            require(read_json(archive) == plan, 'Archived plan differs from the active plan')
     return plan
+
+
+def archive_plan(directory, plan):
+    archive = directory / 'plans' / (plan['plan_digest'] + '.json')
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    if archive.exists():
+        require(read_json(archive) == plan, 'Plan archive already contains different content')
+    else:
+        write_json(archive, plan)
 
 
 def read_context(path, manifest):
@@ -141,6 +207,9 @@ def read_context(path, manifest):
         require(isinstance(record, dict) and text(record.get("alias")), "Data record needs an alias")
         ids = record.get("case_ids", [])
         require(isinstance(ids, list) and all(i in case_ids for i in ids), "Unknown data case_ids")
+    # Data entries are a public ledger, not a container for arbitrary application/session state.
+    public = {'alias', 'id', 'name', 'case_ids', 'created_by_run', 'creation_entry', 'source_ui', 'final_state', 'retained'}
+    context = {**context, 'data': [{k: v for k, v in record.items() if k in public} for record in context.get('data', [])]}
     return context
 
 
@@ -293,7 +362,7 @@ def prepare(args):
     original = Path(args.original_source).resolve() if args.original_source else None
     require(original is None or original.is_file(), "Original source missing")
     manifest = {
-        "schema_version": 1, "run_id": args.run_id, "requires_assessment": True,
+        "schema_version": 1, "run_id": args.run_id, "requires_assessment": True, "record_protocol": 2,
         "created_at": datetime.now(timezone.utc).isoformat(), "base_url": args.base_url,
         "source": {"path": str(source), "sha256": digest(source),
                    "kind": source.suffix.lower()[1:], **mapping},
@@ -319,6 +388,8 @@ def load_events(path, manifest, assessment=None):
     case_map = {c["id"]: c for c in manifest["cases"]}
     planned = {(i["case_id"], s): i for i in assessment["items"] for s in i["steps"]} if assessment else {}
     events, keys = [], set()
+    plans = {p.get('plan_digest'): p for p in ([*assessment.get('history', []), assessment] if assessment else [])}
+    strict = manifest.get('record_protocol', 1) >= 2
     for line_no, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         if not line.strip():
             continue
@@ -339,8 +410,12 @@ def load_events(path, manifest, assessment=None):
         require(status in STATUSES, f"Invalid status at {where}")
         method = event.get("method", "web_ui")
         require(method in (*EXECUTION_METHODS, "none"), f"Invalid execution method at {where}")
-        if planned:
-            item = planned[(cid, number)]
+        event_plan = assessment
+        if assessment and assessment.get('schema_version') == 2:
+            require(event.get('plan_digest') in plans, 'Observation plan_digest is missing or not in assessment history')
+            event_plan = plans[event['plan_digest']]
+        if event_plan:
+            item = next(i for i in event_plan['items'] if i['case_id'] == cid and number in i['steps'])
             require(item["decision"] != "refer" or status == "NOT RUN",
                     f"Referred step must remain NOT RUN at {where}")
             require(item["decision"] != "blocked" or status in ("BLOCK", "NOT RUN"),
@@ -374,20 +449,36 @@ def load_events(path, manifest, assessment=None):
         for filename in evidence:
             item = Path(filename)
             item = item.resolve() if item.is_absolute() else (path.parent / item).resolve()
+            require(not private_evidence(item), 'Authentication/private files cannot be observation evidence')
             require(item.is_file() and item.stat().st_size > 0, f"Evidence missing/empty: {item}")
             resolved.append(str(item))
+        integrity = verify_evidence(event, resolved, strict)
         if status in ("PASS", "FAIL"):
             require(method != "none" and evidence, f"PASS/FAIL needs execution evidence at {where}")
-            if method in ("web_ui", "hybrid"):
+            partial_hybrid_failure = strict and method == 'hybrid' and status == 'FAIL'
+            if method in ("web_ui", "hybrid") and not partial_hybrid_failure:
                 require(event.get("ui_observed") is True, f"PASS/FAIL needs UI observation at {where}")
-            if method in ("api", "hybrid"):
+            if method in ("api", "hybrid") and not partial_hybrid_failure:
                 require(event.get("api_observed") is True, f"PASS/FAIL needs API observation at {where}")
             require(bool(case_map[cid]["steps"][number - 1]["expected"]),
                     f"Cannot judge missing expected result at {where}")
         else:
             require(isinstance(event.get("reason"), str) and event["reason"].strip(),
                     f"BLOCK/NOT RUN needs reason at {where}")
-        events.append({**event, "method": method, "evidence": resolved})
+        if event_plan:
+            planned_item = next(i for i in event_plan['items'] if i['case_id'] == cid and number in i['steps'])
+            validate_checks(event, planned_item, path, resolved, strict)
+            if strict and status in ('PASS', 'FAIL'):
+                observed_layers = {o['layer'] for check in event['checks'] for o in check.get('observations', [])}
+                for layer, flag in (('web_ui', 'ui_observed'), ('api', 'api_observed')):
+                    require(layer not in observed_layers or event.get(flag) is True,
+                            'Layer observation flag must match the actual check observations')
+                event['unobserved_required_layers'] = sorted({layer for c in planned_item.get('checks', [])
+                    if c['step'] == number for layer in c['layers']} - observed_layers)
+                pending_checks = [c['id'] for c in event['checks'] if c['status'] in ('BLOCK', 'NOT RUN')]
+                if pending_checks:
+                    event['unjudged_checks'] = pending_checks
+        events.append({**event, "method": method, "evidence": resolved, 'integrity': integrity})
     return events
 
 
@@ -409,6 +500,20 @@ def append_events(args):
     try:
         os.close(descriptor)
         existing = load_events(target, manifest, assessment) if target.exists() else []
+        if assessment and assessment.get('schema_version') == 2:
+            archive_plan(Path(args.assessment).resolve().parent, assessment)
+        for event in incoming:
+            if assessment and assessment.get('schema_version') == 2:
+                require('plan_digest' not in event or event['plan_digest'] == assessment['plan_digest'],
+                        'New observations must use the active assessment')
+                event['plan_digest'] = assessment['plan_digest']
+            filenames = []
+            for name in event.get('evidence', []):
+                value = Path(name)
+                filenames.append(str(value.resolve() if value.is_absolute() else (target.parent / value).resolve()))
+            if 'evidence_metadata' in event:
+                verify_evidence(event, filenames)
+            event['evidence_metadata'] = evidence_metadata(filenames)
         # Validation paths must resolve relative to the journal, not the batch file.
         payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in [*existing, *incoming])
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".jsonl",
@@ -461,9 +566,13 @@ def current_results(manifest, events, assessment=None):
                     steps[-1].update(status="NOT RUN" if item["decision"] == "refer" else "BLOCK",
                                      actual=item["reason"], reason=item.get("next_action", "未执行"))
             if event:
-                for key in ("category", "comparison_basis", "observation", "shared_observation_id", "defect_id"):
+                for key in ("category", "comparison_basis", "observation", "shared_observation_id", "defect_id",
+                            'checks', 'evidence_metadata', 'integrity', 'plan_digest', 'unobserved_required_layers', 'unjudged_checks'):
                     if key in event:
                         steps[-1][key] = event[key]
+                if assessment and event.get('plan_digest'):
+                    bound = next(p for p in [*assessment.get('history', []), assessment] if p.get('plan_digest') == event['plan_digest'])
+                    steps[-1]['assessment'] = next(i for i in bound['items'] if i['case_id'] == case['id'] and step['number'] in i['steps'])
         results.append({**case, "attempt": attempt, "steps": steps,
                         "status": aggregate([s["status"] for s in steps]),
                         "history": history,
@@ -680,10 +789,16 @@ def execution_summary(results):
                 for c in results for s in c["steps"] if s["status"] == "FAIL"}
     observations = {s["observation"]["id"] for c in results for s in c["steps"] if s.get("observation")}
     shared = {s["shared_observation_id"] for c in results for s in c["steps"] if s.get("shared_observation_id")}
+    step_counts = counts([s['status'] for c in results for s in c['steps']])
+    step_total = sum(step_counts.values())
     return {"cases": case_counts,
             "steps": counts([s["status"] for c in results for s in c["steps"]]),
             "pass_rate": f"{case_counts['PASS'] / judged:.1%}" if judged else "N/A",
             "completion_rate": f"{judged / len(results):.1%}" if results else "N/A",
+            'case_conclusion_rate': f"{judged / len(results):.1%}" if results else 'N/A',
+            'step_judgment_rate': f"{(step_counts['PASS'] + step_counts['FAIL']) / step_total:.1%}" if step_total else 'N/A',
+            'legacy_unbound_observations': sum(e.get('integrity') == 'legacy_unbound' for c in results for e in c['history']),
+            'partially_observed_steps': sum(bool(s.get('unobserved_required_layers')) for c in results for s in c['steps']),
             "failure_groups": len(failures), "observation_groups": len(observations),
             "shared_observation_groups": len(shared),
             "referred_steps": sum(s.get("assessment", {}).get("decision") == "refer" for c in results for s in c["steps"]),
@@ -701,39 +816,33 @@ def validate(args):
     events = load_events(event_path, manifest, assessment)
     results = current_results(manifest, events, assessment)
     read_context(Path(args.context).resolve(), manifest) if getattr(args, "context", None) else None
-    return {"valid": True, "observations": len(events), **execution_summary(results)}
+    review_path = getattr(args, 'review', None)
+    review = read_review(read_json(Path(review_path)), manifest, events, results, assessment) if review_path else None
+    return {"valid": True, "observations": len(events), 'observations_digest': observation_fingerprint(manifest, events, assessment),
+            'closure': closure(results, review, getattr(args, 'final', False), getattr(args, 'stopped', False)),
+            **execution_summary(results)}
 
 
-def bundle_report(output, events):
-    evidence = sorted({p for e in events for p in e.get("evidence", [])})
-    paths = {p: f"evidence/{i + 1:03d}-{Path(p).name}" for i, p in enumerate(evidence)}
+def review_template(args):
+    summary = validate(args)
+    output = Path(args.out).resolve()
+    require(not output.exists(), 'Review template destination already exists')
+    manifest = read_json(Path(args.manifest))
+    value = {'schema_version': 1, 'run_id': manifest['run_id'], 'observations_digest': summary['observations_digest'],
+             'summary': '', 'findings': [], 'remaining_risks': [], 'evidence_limits': [], 'manual_checks': [],
+             'retest_scope': [], 'open_items': []}
+    output.parent.mkdir(parents=True, exist_ok=True)
+    write_json(output, value)
+    return {'review': str(output), 'next_action': 'Agent fills reasoned review and concrete open_items; template is not a quality judgment'}
 
-    def portable(value):
-        if isinstance(value, str):
-            return paths.get(value, value)
-        if isinstance(value, list):
-            return [portable(v) for v in value]
-        if isinstance(value, dict):
-            return {k: portable(v) for k, v in value.items()}
-        return value
 
+def bundle_report(output, events=None):
     bundle = output / "execution-bundle.zip"
     with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as archive:
-        for file in sorted(output.iterdir()):
+        for file in sorted(output.rglob('*')):
             if file == bundle or not file.is_file():
                 continue
-            payload = file.read_bytes()
-            if file.suffix in (".md", ".html"):
-                value = payload.decode("utf-8")
-                for original, relative in paths.items():
-                    value = value.replace(Path(original).as_uri(), relative)
-                    value = value.replace(Path(original).as_posix(), relative)
-                payload = value.encode("utf-8")
-            elif file.name == "execution-results.json":
-                payload = json.dumps(portable(read_json(file)), ensure_ascii=False, indent=2).encode("utf-8")
-            archive.writestr(file.name, payload)
-        for original, relative in paths.items():
-            archive.write(original, relative)
+            archive.write(file, file.relative_to(output).as_posix())
     return bundle
 
 
@@ -746,6 +855,9 @@ def report(args):
     results = current_results(manifest, events, assessment)
     context = read_context(Path(args.context).resolve(), manifest) if getattr(args, "context", None) else {}
     stats = execution_summary(results)
+    review_path = getattr(args, 'review', None)
+    review = read_review(read_json(Path(review_path)), manifest, events, results, assessment) if review_path else None
+    state = closure(results, review, getattr(args, 'final', False), getattr(args, 'stopped', False))
     output = Path(args.out_dir).resolve()
     require(not output.exists() or (output.is_dir() and not any(output.iterdir())),
             f"Output directory must be new or empty: {output}")
@@ -757,33 +869,66 @@ def report(args):
     try:
         output.mkdir(parents=True, exist_ok=True)
         if wb:
+            require(all(not isinstance(cell.value, str) or sanitize(cell.value) == cell.value
+                        for sheet in wb for row in sheet for cell in row),
+                    'Workbook contains common private text patterns; use plan and create a reviewed workbook copy')
+            wb.properties.creator = 'testcase-executor-assistant'
+            wb.properties.lastModifiedBy = 'testcase-executor-assistant'
             wb.save(output / "executed-cases.xlsx")
         if plan:
-            write_json(output / "writeback-plan.json", plan)
-        if context:
-            write_json(output / "test-data.json", context)
-        if assessment:
-            write_json(output / "assessment.json", assessment)
-            (output / "assessment.md").write_text(assessment_markdown(assessment), encoding="utf-8")
-        write_json(output / "execution-results.json", {"schema_version": 1, "run_id": manifest["run_id"],
+            write_json(output / "writeback-plan.json", sanitize(plan))
+        private_data = {"schema_version": 2, "run_id": manifest["run_id"],
                    "base_url": manifest["base_url"], "source": manifest["source"],
                    "original_source": manifest.get("original_source"), "context": manifest.get("context", {}),
                    "execution_context": context,
                    "assessment": assessment,
+                   'quality_review': review, 'closure': state,
                    "workbook_delivery": "pending" if xlsx and mode == "plan" else "generated" if xlsx else "not_requested",
-                   "excluded_case_ids": manifest["excluded_case_ids"], "summary": stats, "cases": results})
+                   "excluded_case_ids": manifest["excluded_case_ids"], "summary": stats, "cases": results}
+        safe = project_report(private_data, output)
+        write_json(output / 'execution-results.json', safe)
+        write_json(output / 'export-check.json', safe['export_check'])
+        if context:
+            write_json(output / 'test-data.json', safe['execution_context'])
+        if assessment:
+            write_json(output / 'assessment.json', safe['assessment'])
+            (output / 'assessment.md').write_text(assessment_markdown(safe['assessment']), encoding='utf-8')
+        if review:
+            write_json(output / 'quality-review.json', safe['quality_review'])
         delivery = ("\nExcel 尚待生成：当前为回填计划模式，需按 writeback-plan.json 完成执行副本并核验后交付。\n"
                     if xlsx and mode == "plan" else "")
-        (output / "execution-report.md").write_text(render_report(manifest, results, stats, context, assessment) + delivery,
+        safe_manifest = {**manifest, 'source': safe['source'], 'context': safe['context']}
+        narrative = review_markdown(safe)
+        (output / "execution-report.md").write_text(narrative + render_report(safe_manifest, safe['cases'], stats,
+                                                     safe['execution_context'], safe['assessment']) + delivery,
                                                     encoding="utf-8")
-        (output / "execution-report.html").write_text(render_html(read_json(output / "execution-results.json")),
+        (output / "execution-report.html").write_text(render_html(safe, evidence_root=output),
                                                       encoding="utf-8")
     finally:
         if wb:
             wb.close()
     bundle = bundle_report(output, events) if getattr(args, "bundle", False) else None
     return {"output": str(output), "workbook_pending": xlsx and mode == "plan",
-            "bundle": str(bundle) if bundle else None, **stats}
+            "bundle": str(bundle) if bundle else None, 'closure': state, **stats}
+
+
+def review_markdown(data):
+    lines = ['## 执行收尾与质量判断', '', '运行状态：' + data['closure']['state'], '',
+             '未说明原因的步骤：' + json.dumps(data['closure']['unexplained_steps'], ensure_ascii=False), '',
+             '步骤已判定比例：' + data['summary']['step_judgment_rate'], '']
+    review = data.get('quality_review')
+    if not review:
+        lines += ['质量判断尚未补充；阶段报告不代表充分完成。', '']
+    else:
+        lines += [review['summary'], '']
+        for field in ('findings', 'remaining_risks', 'evidence_limits', 'manual_checks', 'retest_scope', 'open_items'):
+            lines += [field + '：', '']
+            for entry in review[field]:
+                lines.append('- ' + entry['description'] + '；' + json.dumps(entry['refs'], ensure_ascii=False)
+                             + ('；下一步：' + entry['next_action'] if 'next_action' in entry else ''))
+            lines.append('')
+    lines += ['隐私检查：常见字段自动处理；截图、个人信息和业务敏感内容仍待实际审阅。', '']
+    return '\n'.join(lines) + '\n'
 
 
 def main():
@@ -806,6 +951,9 @@ def main():
     rep.add_argument("--out-dir", required=True)
     rep.add_argument("--context")
     rep.add_argument("--assessment")
+    rep.add_argument('--review')
+    rep.add_argument('--final', action='store_true')
+    rep.add_argument('--stopped', action='store_true')
     rep.add_argument("--workbook-mode", choices=("copy", "plan"), default="copy")
     rep.add_argument("--bundle", action="store_true", help="Package only referenced evidence and report outputs")
     app = commands.add_parser("append", help="Validate UTF-8 JSON batch and append observations")
@@ -818,15 +966,21 @@ def main():
     val.add_argument("--events")
     val.add_argument("--context")
     val.add_argument("--assessment")
+    val.add_argument('--review')
     ana = commands.add_parser("assess", help="Validate a reasoned execution plan; does not infer suitability or run tests")
     ana.add_argument("--manifest", required=True)
     ana.add_argument("--input", required=True)
     ana.add_argument("--out", required=True)
+    ana.add_argument('--previous')
+    ana.add_argument('--events', help='Required on revisions once observation journal exists')
+    rev = commands.add_parser('review-template', help='Create an observation-bound draft; Agent supplies quality judgment')
+    for name in ('manifest', 'assessment', 'events', 'out'):
+        rev.add_argument('--' + name, required=name in ('manifest', 'assessment', 'out'))
     args = parser.parse_args()
     try:
         require(getattr(args, "header_row", 1) >= 1, "Header row must be positive")
         result = {"prepare": prepare, "append": append_events, "validate": validate, "report": report,
-                  "assess": assess}[args.command](args)
+                  "assess": assess, 'review-template': review_template}[args.command](args)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (ValueError, OSError, KeyError, TypeError) as exc:

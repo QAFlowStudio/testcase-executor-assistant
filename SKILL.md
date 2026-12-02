@@ -2,7 +2,7 @@
 name: testcase-executor-assistant
 description: "由 AI Agent 熟悉项目并判断执行方式，通过 Web UI 与 API 配合充分执行已有用例，复用前置数据脚本、核对预期，交付便于测试人员评估质量的 HTML 报告和回填结果。适用于 Excel/Markdown/JSON 用例执行、回归、复测和续跑；更适合研发、产品或人工验证的范围说明依据并移交建议。仅设计用例或只生成代码时不使用。"
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
 ---
 
 # Web UI 与 API 用例执行助手
@@ -54,29 +54,33 @@ metadata:
 
 每例核实前提并建立符合计划的起点，按选定层操作一步、核对预期并即时落盘。UI 保存/创建后核对列表、详情或刷新后的最终状态；API 不只看 HTTP 200，要核对契约、业务码、内容及必要的后续状态。
 
-用 `append --assessment <计划> --input <UTF-8 JSON>` 追加事件，记录 `method`、对应观察标志、实际结果和证据；见 [结果契约](references/results.md)。UI、API、组合的证据要求不同，不能伪造 UI 观察来通过日志校验。
+用 `append --assessment <计划> --input <UTF-8 JSON>` 追加事件，记录原预期检查、分层实际观察和证据；工具绑定计划版本及证据摘要，见 [结果契约](references/results.md)。组合步骤的必要UI/API检查各自可追溯，综合证据可共享；观察标志不能代替实际断言。不要按换行机械拆预期或新增无来源检查。
 
 判定区分业务含义与精确展示要求；语义等价且有来源依据时，展示差异记 observation；预期不明影响判断时 BLOCK，不能擅自改断言或扩成多条已确认产品缺陷。
 
 失败先留证据，再停止依赖动作，其他独立步骤继续。定位/瞬态问题仅作一次有依据的恢复重试，重新执行已判定步骤用新 attempt；写入是否成功未知先查询，避免重复提交。共享一次观察时记录 shared_observation_id 及各例前提，不能称为多次独立执行。
 
+执行中回看BLOCK/NOT RUN，补齐可恢复条件并续跑；缺脚本时继续用可用交互通道。收尾前逐项说明未测原因、具体依赖/缺失条件、下一步及责任角色，不能只写“未执行”。已有判定的步骤不借计划修订重新解释；补齐未执行步骤条件可建立新修订，旧事件保持旧计划引用。源、目标环境或原预期实质变化时建立关联新run。
+
 ## 汇总与交付
 
-- `validate` 后用 `report --assessment <计划> --context <上下文>` 生成 HTML、Markdown、JSON、分析和数据清单。主报告面向测试人员，按 [质量报告](references/quality-report.md) 展示完成程度、失败/风险、未测原因和证据；**用例名称为“原用例编号 + 原用例标题”**。已有 pytest 项目可沿用 pytest-html，统一纳入 Agent 交互执行与脚本执行的原用例结果。报告生成只读取观察，不重放业务。纯“不建议执行”结论无需制造执行报告。
+- `validate` 后用 `review-template` 获取绑定当前观察的草稿，由Agent填写质量判断和未测归因，再用 `report --review <评审> --final` 生成收尾报告。阶段报告始终可生成；未补质量判断或未解释未测项时明确“尚未收尾”，用户停止则用 `--stopped`，不能为收尾强行越界执行。HTML/Markdown/JSON使用同一结果源，**用例名称为“原用例编号 + 原用例标题”**。已有pytest项目可沿用pytest-html，报告渲染不重放业务。详见 [质量报告](references/quality-report.md)。
 - Excel 按宿主要求选择 `--workbook-mode plan` 或内置简单 `copy`，完成结果回填副本，不覆盖原件。plan 仍为待生成 Excel，不能称为已交付。保留编号、预期、行列/sheet 顺序、筛选、冻结、验证及无关样式，新增备注不裁切。
-- 用例与步骤分别统计 PASS / FAIL / BLOCK / NOT RUN；refer 属于 NOT RUN，不新增或伪造 PASS/FAIL。汇总 FAIL 优先、再 BLOCK、全部 PASS 才通过。通过率=PASS/(PASS+FAIL)，判定完成比例=(PASS+FAIL)/全部纳入用例；无分母为 N/A。移交和阻塞不从总量隐藏。
+- 用例与步骤分别统计 PASS / FAIL / BLOCK / NOT RUN；refer 属于 NOT RUN。汇总FAIL优先、再BLOCK、全部PASS才通过。通过率=PASS/(PASS+FAIL)；“用例已有结论比例”以纳入用例为分母，“步骤已判定比例”以纳入步骤为分母，二者分开显示；无分母为N/A。首步失败不代表整例各步骤充分执行，未测/移交不隐藏。
 - 按已知根因合并发现，区分产品偏差、口径不明、工具/数据/环境问题。列出适配结论、实际执行层、未测范围、建议负责人、必要验证动作和保留测试数据；不宣称跨层全覆盖。
 - 默认本地交付可审核的 HTML 报告、必要脱敏证据及 Excel 执行副本。通过率只是已判定范围的结果，质量评估需同时考虑风险、未测范围、断言依据和证据充分性，不自动评分或宣称发布准入。工单、在线回填、发消息和代码提交遵循用户实际授权。源码/环境改变时新建 run，复测保留旧 attempt，不混用旧 PASS。
 
 ## 公共内容与项目隐私
 
-公共 skill 只保留通用方法、辅助工具和明确的合成示例。真实项目名称、内部域名/接口、个人路径、账号、认证状态、业务对象、源码快照、执行记录与证据留在授权项目；不得随 skill、README、示例或提交历史发布。沉淀公共方法先去除项目细节，报告/交付包只收集本轮必要且已脱敏证据。检查通过不替代对截图、响应片段和历史提交的实际核对。
+公共skill只保留通用方法、辅助工具和明确的合成示例；真实项目资料不随skill、README、示例或提交历史发布。私有事件留work，报告通过字段投影与常见敏感字段处理产生可交付副本，并复制获选证据为相对链接；认证状态不导出。证据原始摘要和脱敏副本摘要分别保留。自动检查不保证全部隐私安全，交付前实际审阅截图、个人信息和业务敏感内容；二进制trace另行审阅，不能整包上传。
 
 ## 按需参考
 
 - [执行适配分析](references/execution-suitability.md)：执行/移交决策、场景示例和计划结构；每次新任务先读。
 - [项目熟悉与复用](references/project-onboarding.md)：首次理解项目、增量探索与公共层组织。
 - [质量报告](references/quality-report.md)：完整用例展示、质量评估依据、HTML与pytest-html衔接。
+- [公共能力契约](references/capability-contract.md)：可选能力描述和通用查找/创建/验证入口；先复用项目已有实现。
+- [行为验证](references/behavior-validation.md)：隔离合成场景包，区分工具验证与Agent实际判断。
 - [接入与命令](references/case-intake.md)：源格式、assess/append/validate/report 与回填限制。
 - [API 执行](references/api-execution.md)：独立 API/组合验证的契约、认证和证据。
 - [Playwright UI](references/playwright-ui.md)、[数据准备](references/data-preparation.md)、[结果契约](references/results.md)：按实际执行层及阶段读取。

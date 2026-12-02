@@ -1,0 +1,119 @@
+"""Local synthetic execution scenarios. These check workflow mechanics, not autonomous Agent judgment."""
+import copy
+import json
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.request import Request, urlopen
+
+from capability_support import ensure_object
+
+
+CAPABILITY = {'schema_version': 1, 'id': 'synthetic-group', 'purpose': 'Synthetic prerequisite object',
+              'entrypoint': 'synthetic local server', 'source_ref': 'synthetic contract', 'verified_version': 'fixture-v1',
+              'verification_ref': 'test_behavior_scenarios.py', 'retention_policy': 'retain', 'required_roles': ['synthetic'],
+              'dependencies': [], 'inputs': ['alias'], 'outputs': ['id'], 'verification_status': 'sandbox_verified'}
+
+
+class Sandbox(BaseHTTPRequestHandler):
+    records = {}
+    creates = 0
+
+    def do_GET(self):
+        if self.path == '/contract':
+            value = {'create': 'POST /groups', 'query': 'GET /groups', 'expected_state': 'ready'}
+        else:
+            value = {'groups': list(type(self).records.values())}
+        self.send_response(200);self.send_header('Content-Type', 'application/json');self.end_headers()
+        self.wfile.write(json.dumps(value).encode())
+
+    def do_POST(self):
+        value = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        type(self).creates += 1
+        record = {'id': 'synthetic-' + str(type(self).creates), 'name': value['name'], 'state': 'ready'}
+        type(self).records[record['id']] = record
+        self.send_response(201);self.send_header('Content-Type', 'application/json');self.end_headers()
+        self.wfile.write(json.dumps(record).encode())
+
+    def log_message(self, *args):
+        pass
+
+
+class BehaviorScenarios(unittest.TestCase):
+    def setUp(self):
+        Sandbox.records, Sandbox.creates = {}, 0
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Sandbox)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True);self.thread.start()
+        self.base = 'http://127.0.0.1:' + str(self.server.server_port)
+        self.context = {'data': [], 'limitations': []}
+        self.snapshots = []
+
+    def tearDown(self):
+        self.server.shutdown();self.server.server_close();self.thread.join()
+
+    def get(self, path):
+        with urlopen(self.base + path, timeout=3) as response:
+            return json.load(response)
+
+    def find(self, known_id):
+        return next((r for r in self.get('/groups')['groups'] if not known_id or r['id'] == known_id), None)
+
+    def create(self):
+        with urlopen(Request(self.base + '/groups', data=json.dumps({'name': 'synthetic scenario'}).encode(),
+                             headers={'Content-Type': 'application/json'}, method='POST'), timeout=3) as response:
+            return json.load(response)
+
+    def ensure(self, **kw):
+        args = dict(capability=CAPABILITY, alias='scenario/group', case_ids=['TC-SYNTHETIC'], find=self.find,
+                    create=self.create, verify=lambda obj: obj['state'] == 'ready', context=self.context,
+                    persist=lambda obj: self.snapshots.append(copy.deepcopy(obj)), allow_create=True)
+        args.update(kw)
+        return ensure_object(**args)
+
+    def test_dependency_discovery_then_authorized_data_creation_and_query(self):
+        self.assertEqual(self.get('/contract')['create'], 'POST /groups')
+        record = self.ensure()
+        self.assertEqual(self.get('/groups')['groups'][0]['id'], record['id'])
+        self.assertTrue(self.context['data'][0]['created_by_run'])
+
+    def test_next_requirement_reuses_one_verified_object_without_duplicate_creation(self):
+        first = self.ensure()
+        second = self.ensure(case_ids=['TC-NEXT-SYNTHETIC'])
+        self.assertEqual(first['id'], second['id']);self.assertEqual(Sandbox.creates, 1)
+        self.assertEqual(self.context['data'][0]['case_ids'], ['TC-NEXT-SYNTHETIC', 'TC-SYNTHETIC'])
+
+    def test_excluded_creation_dependency_blocks_locally_without_writes(self):
+        with self.assertRaisesRegex(ValueError, 'not enabled'):
+            self.ensure(allow_create=False)
+        self.assertEqual(Sandbox.creates, 0)
+        self.assertTrue(self.context['limitations'])
+
+    def test_unknown_write_outcome_is_not_retried_and_query_recovers(self):
+        def uncertain():
+            self.create()
+            raise TimeoutError('SYNTHETIC lost response after server persisted')
+        with self.assertRaises(TimeoutError):
+            self.ensure(create=uncertain)
+        self.ensure()
+        self.assertEqual(Sandbox.creates, 1)
+
+    def test_wrong_state_is_not_treated_as_reusable_data(self):
+        record = self.ensure();Sandbox.records[record['id']]['state'] = 'wrong'
+        with self.assertRaisesRegex(ValueError, 'do not satisfy'):
+            self.ensure()
+        self.assertEqual(Sandbox.creates, 1)
+
+    def test_returned_object_is_recorded_if_post_create_verification_fails(self):
+        with self.assertRaises(ValueError):
+            self.ensure(verify=lambda _: False)
+        self.assertEqual(len(self.context['data']), 1)
+        self.assertTrue(self.context['data'][0]['retained'])
+
+    def test_source_only_capability_does_not_claim_verified_execution(self):
+        with self.assertRaisesRegex(ValueError, 'verification first'):
+            self.ensure(capability={**CAPABILITY, 'verification_status': 'source_only'})
+        self.assertEqual(Sandbox.creates, 0)
+
+
+if __name__ == '__main__':
+    unittest.main()
