@@ -41,6 +41,7 @@ metadata:
 - 追加工具会先校验完整的新日志，再通过同目录临时文件原子替换发布，避免半条 JSON 记录被当作有效结果。写入失败时保留原日志并调查原因，不手工拼接或修补不完整行。
 - `events.jsonl.lock` 包含持锁 PID、创建时间、run_id 和日志路径，供故障排查。若锁文件残留，先核实 PID/主机/进程及共享存储状态；不能仅凭锁文件年龄或 PID 不存在就自动删除。确认无活动写入者后，才可按项目运维约定清理陈旧锁并重试。
 - 每个正式执行的 case/step/attempt 使用独立的 `execution-state.json` 生命周期台账，按 [执行生命周期](references/execution-lifecycle.md) 记录 `PENDING → RUNNING → ...`。它描述 Agent 执行过程，不代表业务 PASS/FAIL；只有对应观察事件成功追加后才能标记 `OBSERVATION_RECORDED`。
+- 从 `RUNNING` 标记 `OBSERVATION_RECORDED` 时，reason 必须以 `event_recorded:` 开头；从 `RECONCILING` 完成核实并记录时以 `verified_and_recorded:` 开头。无法确定副作用是否发生时保持 `OUTCOME_UNKNOWN`，不得用 `BLOCKED` 结束未知写入核实。
 - 写入结果未知时必须转为 `OUTCOME_UNKNOWN`，随后进入 `RECONCILING`。未经权威查询确认不得新建 attempt；只有 `confirmed_not_committed:` 或 `idempotent_retry:` 有依据时才允许从核实状态恢复执行。新 attempt 必须从 `PENDING` 开始，前一 attempt 必须已终结。- 记录文件原子写入不等于业务动作原子化。创建/更新请求结果未知时仍先查询实际状态，禁止盲目重试。
 - 前置数据创建必须先持久化 `creation_pending` 写前意图，再发业务写请求。请求超时后保留意图，续跑必须使用按场景别名/唯一键及意图ID精确定位的查询；禁止用无作用域列表或第一条结果恢复。唯一匹配对象经验证后转为 `verified`；零条或多条匹配均保持阻塞，不自动再次创建。创建返回对象但验证失败时保留实际 ID，标记 `verification_pending`。
 
