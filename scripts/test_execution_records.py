@@ -107,6 +107,22 @@ class ExecutionRecordsTests(unittest.TestCase):
         self.assertEqual(result['steps'][0]['execution_state'], 'PENDING')
         self.assertEqual(result['steps'][1]['execution_state'], 'NOT RUN IN CURRENT CASE ATTEMPT')
 
+    def test_html_report_displays_lifecycle_state_separately(self):
+        self.append([self.event(case='TC-001', step=1)])
+        ledger = self.root / 'html-lifecycle.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic plan')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='RUNNING', reason='synthetic action')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='OBSERVATION_RECORDED',
+                                   reason='event_recorded: synthetic event appended')
+        self.report(lifecycle=str(ledger))
+        body = (self.root / 'report/execution-report.html').read_text(encoding='utf-8')
+        self.assertIn('执行过程状态', body)
+        self.assertIn('OBSERVATION_RECORDED', body)
+        self.assertIn('execution lifecycle', body.lower())
+
     def test_final_validation_rejects_unresolved_lifecycle_attempt(self):
         ledger = self.root / 'final-lifecycle.json'
         transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
