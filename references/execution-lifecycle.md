@@ -21,11 +21,11 @@ This ledger records what the Agent is doing. It is deliberately separate from th
 For each case/step/attempt, persist each transition before proceeding:
 
 ```powershell
-python scripts/execution_records.py transition --ledger work/execution-state.json --manifest work/manifest.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state PENDING --reason "scheduled by approved plan"
+python scripts/execution_records.py transition --ledger work/execution-state.json --manifest work/manifest.json --assessment work/assessment.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state PENDING --reason "scheduled by approved plan"
 python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state RUNNING --reason "starting planned UI observation"
 # Execute and capture actual evidence.
 # Append the validated observation to events.jsonl.
-python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state OBSERVATION_RECORDED --reason "event_recorded: matching event appended and validated" --events work/events.jsonl
+python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state OBSERVATION_RECORDED --reason "event_recorded: matching event appended and validated" --events work/events.jsonl --assessment work/assessment.json
 python scripts/execution_records.py state --ledger work/execution-state.json --manifest work/manifest.json --run-id RUN-001
 # After interruption, validate the journal and reconcile the lifecycle ledger.
 python scripts/execution_records.py reconcile --ledger work/execution-state.json --manifest work/manifest.json --events work/events.jsonl --assessment work/assessment.json
