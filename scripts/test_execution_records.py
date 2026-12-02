@@ -110,6 +110,15 @@ class ExecutionRecordsTests(unittest.TestCase):
         self.assertEqual(row['next_action'], 'READ_BUSINESS_VERDICT')
         self.assertEqual(row['business_status'], 'PASS')
 
+    def test_resume_plan_does_not_resume_pending_step_without_current_assessment(self):
+        ledger = self.root / 'pending-ledger.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic plan')
+        plan = records.build_resume_plan(self.manifest, None,
+                                         current_states(ledger, 'fixture-run'), [])
+        row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 1)
+        self.assertEqual(row['next_action'], 'ASSESS_PLAN_BEFORE_EXECUTION')
+
     def test_resume_plan_flags_plan_revision_mismatch(self):
         ledger = self.root / 'bound-ledger.json'
         transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
