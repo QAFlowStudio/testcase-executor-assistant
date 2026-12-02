@@ -60,6 +60,10 @@ When the assessment has a `plan_digest`, the first lifecycle transition of an at
 - The ledger uses an exclusive lock and atomic file replacement. A lock left by a crashed process is not automatically removed; verify that no writer is active before manual cleanup.
 - One writer owns a ledger at a time. Multi-agent coordination across separate machines/processes still requires project-level locking or a shared transactional store.
 
+## Lifecycle-aware reports
+
+Pass `--lifecycle work/execution-state.json` to `validate` and `report` when a run uses the lifecycle ledger. Reports then display execution-process state separately from business PASS/FAIL/BLOCK/NOT RUN, and the case attempt includes the latest lifecycle attempt even when no event has been appended yet. An unknown or pending attempt therefore cannot silently leave an older PASS looking current. A final report is rejected while any current step is pending, running, unknown, reconciling, or untracked; resolve or explicitly record every step in the current case attempt first.
+
 ## Partial case retests
 
 Reports use the latest case-level attempt and do not inherit earlier PASS results into a newer partial attempt. When one step starts a newer attempt, the resume planner compares every step against the latest case attempt. A prior step with a terminal result is proposed as NOT RUN in the new attempt until explicitly recorded; an older nonterminal step blocks case-level continuation and must be resolved first. This prevents the resume view from claiming a step is complete when the current case report correctly treats it as untested.
