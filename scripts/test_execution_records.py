@@ -81,6 +81,43 @@ class ExecutionRecordsTests(unittest.TestCase):
         self.assertEqual(result, 0, output)
         self.assertEqual(current_states(ledger, 'fixture-run')[0]['state'], 'OUTCOME_UNKNOWN')
 
+    def test_current_results_keep_execution_state_separate_from_business_verdict(self):
+        self.append([self.event(case='TC-001', step=1), self.event(case='TC-001', step=2)])
+        ledger = self.root / 'report-lifecycle.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic initial attempt')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='RUNNING', reason='synthetic initial run')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='OBSERVATION_RECORDED',
+                                   reason='event_recorded: synthetic event appended')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=2, state='PENDING', reason='synthetic partial retest')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=2, attempt=1, state='PENDING', reason='synthetic initial attempt')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=2, attempt=1, state='RUNNING', reason='synthetic initial run')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=2, attempt=1, state='OBSERVATION_RECORDED',
+                                   reason='event_recorded: synthetic event appended')
+        result = records.current_results(self.manifest, self.load_events(), self.assessment,
+                                         current_states(ledger, 'fixture-run'))[0]
+        self.assertEqual(result['attempt'], 2)
+        self.assertEqual([step['status'] for step in result['steps']], ['NOT RUN', 'NOT RUN'])
+        self.assertEqual(result['steps'][0]['execution_state'], 'PENDING')
+        self.assertEqual(result['steps'][1]['execution_state'], 'NOT RUN IN CURRENT CASE ATTEMPT')
+
+    def test_final_validation_rejects_unresolved_lifecycle_attempt(self):
+        ledger = self.root / 'final-lifecycle.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic pending work')
+        args = argparse.Namespace(manifest=str(self.manifest_path),
+                                  events=str(self.events) if self.events.exists() else None,
+                                  assessment=str(self.assessment_path), context=None, review=None,
+                                  final=True, stopped=False, lifecycle=str(ledger))
+        with self.assertRaisesRegex(ValueError, 'Cannot finalize'):
+            records.validate(args)
+
     def test_resume_plan_initializes_only_untracked_execute_steps(self):
         plan = records.build_resume_plan(self.manifest, self.assessment, [], [])
         rows = [row for row in plan['steps'] if row['assessment_decision'] == 'execute']
