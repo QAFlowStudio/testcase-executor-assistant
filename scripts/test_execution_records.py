@@ -129,6 +129,22 @@ class ExecutionRecordsTests(unittest.TestCase):
         row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 1)
         self.assertEqual(row['next_action'], 'PLAN_REVISION_MISMATCH_REQUIRES_NEW_ATTEMPT')
 
+    def test_resume_cli_reconciles_crash_and_reports_no_automatic_retry(self):
+        ledger = self.lifecycle_ledger()
+        missing_events = self.root / 'resume-no-events.jsonl'
+        result, output = self.run_cli([
+            'resume', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--events', str(missing_events), '--assessment', str(self.assessment_path)
+        ])
+        self.assertEqual(result, 0, output)
+        states = current_states(ledger, 'fixture-run')
+        self.assertEqual(states[0]['state'], 'OUTCOME_UNKNOWN')
+        payload = json.loads(output)
+        self.assertEqual(payload['automatic_business_retries'], 0)
+        row = next(item for item in payload['steps']
+                   if item['case_id'] == 'TC-001' and item['step'] == 1)
+        self.assertEqual(row['next_action'], 'RECONCILE_AUTHORITATIVE_STATE_NO_RETRY')
+
     def test_cli_rejects_ledger_identity_outside_manifest(self):
         ledger = self.root / 'foreign-execution-state.json'
         transition_execution_state(ledger, run_id='fixture-run', case_id='TC-FOREIGN',
