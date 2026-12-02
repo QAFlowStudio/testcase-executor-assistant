@@ -1059,7 +1059,10 @@ def main():
             validate_lifecycle_scope(args.ledger, manifest)
             assessment = load_assessment(
                 Path(args.assessment).resolve() if args.assessment else None, manifest)
-            events = load_events(Path(args.events).resolve(), manifest, assessment)
+            event_path = Path(args.events).resolve()
+            # An absent journal means no durable observation is available; interrupted
+            # RUNNING/RECONCILING attempts must become unknown, never silently retried.
+            events = load_events(event_path if event_path.is_file() else None, manifest, assessment)
             result = reconcile_event_journal(args.ledger, manifest['run_id'], events)
         else:
             result = {"prepare": prepare, "append": append_events, "validate": validate, "report": report,
