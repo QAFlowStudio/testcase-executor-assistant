@@ -1036,17 +1036,44 @@ def main():
             case = next((item for item in manifest.get('cases', []) if item.get('id') == args.case_id), None)
             require(case is not None and 1 <= args.step <= len(case.get('steps', [])),
                     "Execution lifecycle case_id/step must exist in manifest")
+            assessment = load_assessment(
+                Path(args.assessment).resolve() if args.assessment else None, manifest)
+            plan_item = next((item for item in assessment['items']
+                              if item['case_id'] == args.case_id and args.step in item['steps']), None) if assessment else None
+            if assessment:
+                require(plan_item is not None, "Lifecycle case/step is absent from the assessment")
+                if args.state in ('PENDING', 'RUNNING'):
+                    require(plan_item['decision'] == 'execute',
+                            "Only an execute-approved assessment step may enter PENDING/RUNNING")
+                if plan_item['decision'] == 'refer':
+                    require(args.state == 'NOT RUN', "Referred assessment steps must remain NOT RUN")
+                if plan_item['decision'] == 'blocked':
+                    require(args.state in ('BLOCKED', 'NOT RUN'),
+                            "Blocked assessment steps cannot enter execution")
+            current = next((item for item in current_states(args.ledger, args.run_id)
+                            if item['case_id'] == args.case_id and item['step'] == args.step), None)
+            if current and current['attempt'] == args.attempt:
+                plan_digest = current.get('plan_digest')
+                if plan_digest is not None:
+                    require(assessment is not None and assessment.get('plan_digest') == plan_digest,
+                            "This lifecycle attempt is bound to a different assessment; use its archived plan")
+            else:
+                plan_digest = assessment.get('plan_digest') if assessment else None
             if args.state == 'OBSERVATION_RECORDED':
                 require(args.events, "OBSERVATION_RECORDED requires --events; a reason string is not evidence")
-                assessment = load_assessment(
-                    Path(args.assessment).resolve() if args.assessment else None, manifest)
                 events = load_events(Path(args.events).resolve(), manifest, assessment)
-                require(any(event['case_id'] == args.case_id and event['step'] == args.step
-                            and event['attempt'] == args.attempt for event in events),
+                matching = next((event for event in events
+                                 if event['case_id'] == args.case_id and event['step'] == args.step
+                                 and event['attempt'] == args.attempt), None)
+                require(matching is not None,
                         "No validated observation event matches this case/step/attempt")
+                if plan_digest is not None:
+                    require(matching.get('plan_digest') == plan_digest,
+                            "Observation event plan_digest does not match the lifecycle attempt")
             result = transition_execution_state(args.ledger, run_id=args.run_id, case_id=args.case_id,
                                                  step=args.step, attempt=args.attempt,
-                                                 state=args.state, reason=args.reason)
+                                                 state=args.state, reason=args.reason,
+                                                 plan_digest=plan_digest)
         elif args.command == 'state':
             manifest = read_json(Path(args.manifest))
             require(manifest.get('run_id') == args.run_id,
