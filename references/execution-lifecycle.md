@@ -60,6 +60,10 @@ When the assessment has a `plan_digest`, the first lifecycle transition of an at
 - The ledger uses an exclusive lock and atomic file replacement. A lock left by a crashed process is not automatically removed; verify that no writer is active before manual cleanup.
 - One writer owns a ledger at a time. Multi-agent coordination across separate machines/processes still requires project-level locking or a shared transactional store.
 
+## Partial case retests
+
+Reports use the latest case-level attempt and do not inherit earlier PASS results into a newer partial attempt. When one step starts a newer attempt, the resume planner compares every step against the latest case attempt. A prior step with a terminal result is proposed as NOT RUN in the new attempt until explicitly recorded; an older nonterminal step blocks case-level continuation and must be resolved first. This prevents the resume view from claiming a step is complete when the current case report correctly treats it as untested.
+
 ## Crash recovery
 
 The lifecycle ledger and observation journal are separate files, so a crash can occur between their writes. On restart, compare the latest lifecycle state with the matching `events.jsonl` event:
