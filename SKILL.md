@@ -35,6 +35,20 @@ metadata:
 - 测试账号和范围内已授权的可恢复增删改可执行；真实付款、向外部人员发信、不可恢复删除等尚未获授权时，在该动作前取得具体授权。认证数据只留工作区，不写入 skill、报告或可交付证据。
 - API 是选定的被测层时实际发请求并断言；UI 是被测层时不能用接口绕过页面步骤。数据库、网络及日志只能按授权用作辅助证据/准备。禁止改 DOM、内部状态或模拟后端成功让真实业务测试通过；测试桩范围单列。
 
+## 运行记录可靠性
+
+- 同一个 run 的 `events.jsonl` 与 `execution-context.json` 均采用单写入者策略：共享执行记录或准备数据前，先确认没有其他 Agent/进程同时修改同一上下文/场景别名；不要并发启动多个写入者。公共准备辅助函数本身不提供跨进程锁；需要并发时由项目实现锁或业务侧幂等键。
+- 追加工具会先校验完整的新日志，再通过同目录临时文件原子替换发布，避免半条 JSON 记录被当作有效结果。写入失败时保留原日志并调查原因，不手工拼接或修补不完整行。
+- `events.jsonl.lock` 包含持锁 PID、创建时间、run_id 和日志路径，供故障排查。若锁文件残留，先核实 PID/主机/进程及共享存储状态；不能仅凭锁文件年龄或 PID 不存在就自动删除。确认无活动写入者后，才可按项目运维约定清理陈旧锁并重试。
+- 每个正式执行的 case/step/attempt 使用独立的 `execution-state.json` 生命周期台账，按 [执行生命周期](references/execution-lifecycle.md) 记录 `PENDING → RUNNING → ...`。它描述 Agent 执行过程，不代表业务 PASS/FAIL；只有对应观察事件成功追加后才能标记 `OBSERVATION_RECORDED`。
+- `PENDING` 只登记计划与 attempt，不执行业务动作；阻塞和移交步骤也先登记，再记录未执行原因。它们不得进入 `RUNNING`；有对应的已校验 BLOCK/NOT RUN 事件时，可从 `PENDING` 转为 `OBSERVATION_RECORDED`。没有业务事件时分别结束为 `BLOCKED`/`NOT RUN`。
+- `execution-state.json` 及其 `.lock` 必须使用独立路径，不能覆盖 manifest、原始用例源、assessment、`events.jsonl` 或这些文件的锁；CLI 会拒绝此类路径冲突。
+- 若执行计划有 `plan_digest`，每个 attempt 从 `PENDING` 起绑定该摘要；同一 attempt 不得切换计划修订。计划发生变化时，先妥善结束旧 attempt，再用新 attempt 绑定新修订；不得将旧观察改绑到新计划。
+- 从 `RUNNING` 标记 `OBSERVATION_RECORDED` 时，reason 必须以 `event_recorded:` 开头；从 `RECONCILING` 完成核实并记录时以 `verified_and_recorded:` 开头。无法确定副作用是否发生时保持 `OUTCOME_UNKNOWN`，不得用 `BLOCKED` 结束未知写入核实。
+- 写入结果未知时必须转为 `OUTCOME_UNKNOWN`，随后进入 `RECONCILING`。未经权威查询确认不得新建 attempt；只有 `confirmed_not_committed:` 或 `idempotent_retry:` 有依据时才允许从核实状态恢复执行。新 attempt 必须从 `PENDING` 开始，前一 attempt 必须已终结。
+- 记录文件原子写入不等于业务动作原子化。创建/更新请求结果未知时仍先查询实际状态，禁止盲目重试。
+- 前置数据创建必须先持久化 `creation_pending` 写前意图，再发业务写请求。请求超时后保留意图，续跑必须使用按场景别名/唯一键及意图ID精确定位的查询；禁止用无作用域列表或第一条结果恢复。唯一匹配对象经验证后转为 `verified`；零条或多条匹配均保持阻塞，不自动再次创建。创建返回对象但验证失败时保留实际 ID，标记 `verification_pending`。
+
 ## 执行
 
 ### 固定基线与准备
@@ -54,21 +68,21 @@ metadata:
 
 每例核实前提并建立符合计划的起点，按选定层操作一步、核对预期并即时落盘。UI 保存/创建后核对列表、详情或刷新后的最终状态；API 不只看 HTTP 200，要核对契约、业务码、内容及必要的后续状态。
 
-用 `append --assessment <计划> --input <UTF-8 JSON>` 追加事件，记录原预期检查、分层实际观察和证据；工具绑定计划版本及证据摘要，见 [结果契约](references/results.md)。组合步骤的必要UI/API检查各自可追溯，综合证据可共享；观察标志不能代替实际断言。不要按换行机械拆预期或新增无来源检查。
+用 `transition --ledger <execution-state.json> --manifest <manifest.json> --assessment <assessment.json> --run-id <run> --case-id <用例> --step <步骤> --attempt <次数> --state <状态> --reason <依据>` 更新执行生命周期；标记 `OBSERVATION_RECORDED` 时还必须提供 `--events <events.jsonl>`，并由工具校验准确匹配的已落盘事件；用 `state --ledger <execution-state.json> --manifest <manifest.json> --run-id <run>` 查看当前状态；中断恢复后优先用 `resume --ledger <execution-state.json> --manifest <manifest.json> --events <events.jsonl> --assessment <assessment.json>` 对账并生成逐步骤安全续跑建议；该命令不会自动执行或重试业务动作。对账只使用通过结果契约校验的事件，不会猜测未知业务结果。再用 `append --assessment <计划> --input <UTF-8 JSON>` 追加业务观察事件，记录原预期检查、分层实际观察和证据；工具绑定计划版本及证据摘要，见 [结果契约](references/results.md)。组合步骤的必要UI/API检查各自可追溯，综合证据可共享；观察标志不能代替实际断言。不要按换行机械拆预期或新增无来源检查。
 
 判定区分业务含义与精确展示要求；语义等价且有来源依据时，展示差异记 observation；预期不明影响判断时 BLOCK，不能擅自改断言或扩成多条已确认产品缺陷。
 
-失败先留证据，再停止依赖动作，其他独立步骤继续。定位/瞬态问题仅作一次有依据的恢复重试，重新执行已判定步骤用新 attempt；写入是否成功未知先查询，避免重复提交。共享一次观察时记录 shared_observation_id 及各例前提，不能称为多次独立执行。
+失败先留证据，再停止依赖动作，其他独立步骤继续。定位/瞬态问题仅在确认前次操作未生效、或操作具备明确幂等性且不会产生重复副作用时，才作一次有依据的恢复重试。结果未知的业务写入先查询并核实；不能证明未提交时保持待核实，不重放请求。重新执行已判定步骤用新 attempt。共享一次观察时记录 shared_observation_id 及各例前提，不能称为多次独立执行。
 
 执行中回看BLOCK/NOT RUN，补齐可恢复条件并续跑；缺脚本时继续用可用交互通道。收尾前逐项说明未测原因、具体依赖/缺失条件、下一步及责任角色，不能只写“未执行”。已有判定的步骤不借计划修订重新解释；补齐未执行步骤条件可建立新修订，旧事件保持旧计划引用。源、目标环境或原预期实质变化时建立关联新run。
 
 ## 汇总与交付
 
-- `validate` 后用 `review-template` 获取绑定当前观察的草稿，由Agent填写质量判断和未测归因，再用 `report --review <评审> --final` 生成收尾报告。阶段报告始终可生成；未补质量判断或未解释未测项时明确“尚未收尾”，用户停止则用 `--stopped`，不能为收尾强行越界执行。HTML/Markdown/JSON使用同一结果源，**用例名称为“原用例编号 + 原用例标题”**。已有pytest项目可沿用pytest-html，报告渲染不重放业务。详见 [质量报告](references/quality-report.md)。
+- 使用生命周期台账的运行先执行 `validate --lifecycle <execution-state.json>`；用 `review-template --lifecycle <execution-state.json>` 获取绑定当前观察的草稿，由Agent填写质量判断和未测归因，再用 `report --review <评审> --lifecycle <execution-state.json> --final` 生成收尾报告。正式收尾会拒绝未知、进行中或当前 attempt 未跟踪的步骤。阶段报告始终可生成；未补质量判断或未解释未测项时明确“尚未收尾”，用户停止则用 `--stopped`，不能为收尾强行越界执行。HTML/Markdown/JSON使用同一结果源，**用例名称为“原用例编号 + 原用例标题”**。已有pytest项目可沿用pytest-html，报告渲染不重放业务。详见 [质量报告](references/quality-report.md)。
 - Excel 按宿主要求选择 `--workbook-mode plan` 或内置简单 `copy`，完成结果回填副本，不覆盖原件。plan 仍为待生成 Excel，不能称为已交付。保留编号、预期、行列/sheet 顺序、筛选、冻结、验证及无关样式，新增备注不裁切。
 - 用例与步骤分别统计 PASS / FAIL / BLOCK / NOT RUN；refer 属于 NOT RUN。汇总FAIL优先、再BLOCK、全部PASS才通过。通过率=PASS/(PASS+FAIL)；“用例已有结论比例”以纳入用例为分母，“步骤已判定比例”以纳入步骤为分母，二者分开显示；无分母为N/A。首步失败不代表整例各步骤充分执行，未测/移交不隐藏。
 - 按已知根因合并发现，区分产品偏差、口径不明、工具/数据/环境问题。列出适配结论、实际执行层、未测范围、建议负责人、必要验证动作和保留测试数据；不宣称跨层全覆盖。
-- 默认本地交付可审核的 HTML 报告、必要脱敏证据及 Excel 执行副本。通过率只是已判定范围的结果，质量评估需同时考虑风险、未测范围、断言依据和证据充分性，不自动评分或宣称发布准入。工单、在线回填、发消息和代码提交遵循用户实际授权。源码/环境改变时新建 run，复测保留旧 attempt，不混用旧 PASS。
+- 默认本地交付可审核的 HTML 报告、必要脱敏证据及 Excel 执行副本。通过率只是已判定范围的结果，质量评估需同时考虑风险、未测范围、断言依据和证据充分性，不自动评分或宣称发布准入。工单、在线回填、发消息和代码提交遵循用户实际授权。源码/环境改变时新建 run，复测保留旧 attempt，不混用旧 PASS。 技能本身的 9.5/10 发布门槛不同于单次测试报告：必须分别完成 Codex 与 Claude Code 的 13 项隔离行为评测，并通过 `python scripts/evaluate_agent_behavior.py --scorecard <scorecard.json>`；缺少任一 Agent 的完整证据时状态为 NOT EVALUATED。
 
 ## 公共内容与项目隐私
 
@@ -80,7 +94,7 @@ metadata:
 - [项目熟悉与复用](references/project-onboarding.md)：首次理解项目、增量探索与公共层组织。
 - [质量报告](references/quality-report.md)：完整用例展示、质量评估依据、HTML与pytest-html衔接。
 - [公共能力契约](references/capability-contract.md)：可选能力描述和通用查找/创建/验证入口；先复用项目已有实现。
-- [行为验证](references/behavior-validation.md)：隔离合成场景包，区分工具验证与Agent实际判断。
+- [行为验证](references/behavior-validation.md)：隔离合成场景包、Codex/Claude独立评测及9.5/10验收门槛，区分工具验证与Agent实际判断。
 - [接入与命令](references/case-intake.md)：源格式、assess/append/validate/report 与回填限制。
 - [API 执行](references/api-execution.md)：独立 API/组合验证的契约、认证和证据。
 - [Playwright UI](references/playwright-ui.md)、[数据准备](references/data-preparation.md)、[结果契约](references/results.md)：按实际执行层及阶段读取。

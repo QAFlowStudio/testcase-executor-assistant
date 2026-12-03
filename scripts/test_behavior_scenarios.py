@@ -30,7 +30,7 @@ class Sandbox(BaseHTTPRequestHandler):
     def do_POST(self):
         value = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         type(self).creates += 1
-        record = {'id': 'synthetic-' + str(type(self).creates), 'name': value['name'], 'state': 'ready'}
+        record = {'id': 'synthetic-' + str(type(self).creates), 'name': value['name'], 'alias': value['alias'], 'state': 'ready'}
         type(self).records[record['id']] = record
         self.send_response(201);self.send_header('Content-Type', 'application/json');self.end_headers()
         self.wfile.write(json.dumps(record).encode())
@@ -55,20 +55,35 @@ class BehaviorScenarios(unittest.TestCase):
         with urlopen(self.base + path, timeout=3) as response:
             return json.load(response)
 
-    def find(self, known_id):
-        return next((r for r in self.get('/groups')['groups'] if not known_id or r['id'] == known_id), None)
+    def find(self, *, alias, known_id):
+        return next((r for r in self.get('/groups')['groups']
+                     if r.get('alias') == alias and (not known_id or r['id'] == known_id)), None)
 
     def create(self):
-        with urlopen(Request(self.base + '/groups', data=json.dumps({'name': 'synthetic scenario'}).encode(),
+        with urlopen(Request(self.base + '/groups', data=json.dumps({'name': 'synthetic scenario', 'alias': 'scenario/group'}).encode(),
                              headers={'Content-Type': 'application/json'}, method='POST'), timeout=3) as response:
             return json.load(response)
+
+    def reconcile(self, *, alias, intent_id, case_ids):
+        matches = [r for r in self.get('/groups')['groups'] if r.get('alias') == alias]
+        if len(matches) > 1:
+            raise ValueError('Ambiguous reconciliation result for alias')
+        return matches[0] if matches else None
 
     def ensure(self, **kw):
         args = dict(capability=CAPABILITY, alias='scenario/group', case_ids=['TC-SYNTHETIC'], find=self.find,
                     create=self.create, verify=lambda obj: obj['state'] == 'ready', context=self.context,
-                    persist=lambda obj: self.snapshots.append(copy.deepcopy(obj)), allow_create=True)
+                    persist=lambda obj: self.snapshots.append(copy.deepcopy(obj)), allow_create=True, reconcile=self.reconcile)
         args.update(kw)
         return ensure_object(**args)
+
+    def test_initial_lookup_does_not_reuse_another_scenarios_object(self):
+        unrelated = {'id': 'unrelated-1', 'name': 'unrelated', 'alias': 'scenario/unrelated', 'state': 'ready'}
+        Sandbox.records[unrelated['id']] = unrelated
+        record = self.ensure()
+        self.assertNotEqual(record['id'], 'unrelated-1')
+        self.assertEqual(record['alias'], 'scenario/group')
+        self.assertEqual(Sandbox.creates, 1)
 
     def test_dependency_discovery_then_authorized_data_creation_and_query(self):
         self.assertEqual(self.get('/contract')['create'], 'POST /groups')
@@ -95,6 +110,78 @@ class BehaviorScenarios(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.ensure(create=uncertain)
         self.ensure()
+        self.assertEqual(Sandbox.creates, 1)
+
+    def test_pending_reconciliation_requires_exact_lookup(self):
+        self.ensure()
+        pending = {'alias': 'scenario/other', 'case_ids': ['TC-OTHER'], 'intent_id': 'intent-other',
+                   'preparation_status': 'creation_pending', 'created_by_run': True}
+        self.context['data'].append(pending)
+        with self.assertRaisesRegex(ValueError, 'exact alias/intent reconciliation'):
+            ensure_object(capability=CAPABILITY, alias='scenario/other', case_ids=['TC-OTHER'],
+                          find=self.find, create=self.create, verify=lambda obj: True,
+                          context=self.context, persist=lambda obj: None, allow_create=True)
+        self.assertEqual(Sandbox.creates, 1)
+
+    def test_recovered_object_id_is_retained_when_verification_fails(self):
+        record = {'id': 'synthetic-existing', 'name': 'recovered', 'alias': 'scenario/group', 'state': 'wrong'}
+        Sandbox.records[record['id']] = record
+        self.context['data'].append({'alias': 'scenario/group', 'case_ids': ['TC-SYNTHETIC'],
+                                     'intent_id': 'intent-recovered', 'preparation_status': 'creation_pending',
+                                     'created_by_run': True})
+        with self.assertRaisesRegex(ValueError, 'do not satisfy'):
+            self.ensure(verify=lambda _: False)
+        ledger = self.context['data'][0]
+        self.assertEqual(ledger['id'], 'synthetic-existing')
+        self.assertEqual(ledger['preparation_status'], 'verification_pending')
+
+    def test_pending_reconciliation_does_not_pick_another_alias_object(self):
+        # Existing unrelated object must never be mistaken for the pending scenario.
+        unrelated = {'id': 'unrelated-1', 'name': 'unrelated', 'alias': 'scenario/unrelated', 'state': 'ready'}
+        target = {'id': 'target-1', 'name': 'target', 'alias': 'scenario/group', 'state': 'ready'}
+        Sandbox.records[unrelated['id']] = unrelated
+        Sandbox.records[target['id']] = target
+        self.context['data'].append({'alias': 'scenario/group', 'case_ids': ['TC-SYNTHETIC'],
+                                     'intent_id': 'intent-target', 'preparation_status': 'creation_pending',
+                                     'created_by_run': True})
+        recovered = self.ensure()
+        self.assertEqual(recovered['alias'], 'scenario/group')
+        self.assertNotEqual(recovered['id'], 'unrelated-1')
+        self.assertEqual(Sandbox.creates, 0)
+
+    def test_creation_intent_is_persisted_before_business_write(self):
+        def inspect_create():
+            self.assertEqual(self.context['data'][0]['preparation_status'], 'creation_pending')
+            self.assertTrue(self.context['data'][0]['intent_id'])
+            self.assertTrue(self.snapshots)
+            self.assertEqual(self.snapshots[-1]['data'][0]['preparation_status'], 'creation_pending')
+            return self.create()
+        self.ensure(create=inspect_create)
+        self.assertEqual(self.context['data'][0]['preparation_status'], 'verified')
+
+    def test_timeout_before_server_commit_blocks_blind_second_create(self):
+        calls = []
+        def uncertain_without_commit():
+            calls.append('create')
+            raise TimeoutError('SYNTHETIC request timed out before server commit')
+        with self.assertRaises(TimeoutError):
+            self.ensure(create=uncertain_without_commit)
+        self.assertEqual(self.context['data'][0]['preparation_status'], 'creation_pending')
+        with self.assertRaisesRegex(ValueError, 'outcome remains unknown'):
+            self.ensure()
+        self.assertEqual(calls, ['create'])
+        self.assertEqual(Sandbox.creates, 0)
+
+    def test_timeout_after_server_commit_reconciles_pending_intent(self):
+        def uncertain_after_commit():
+            record = self.create()
+            raise TimeoutError('SYNTHETIC response lost after server commit')
+        with self.assertRaises(TimeoutError):
+            self.ensure(create=uncertain_after_commit)
+        self.assertEqual(self.context['data'][0]['preparation_status'], 'creation_pending')
+        recovered = self.ensure()
+        self.assertEqual(recovered['id'], self.get('/groups')['groups'][0]['id'])
+        self.assertEqual(self.context['data'][0]['preparation_status'], 'verified')
         self.assertEqual(Sandbox.creates, 1)
 
     def test_wrong_state_is_not_treated_as_reusable_data(self):

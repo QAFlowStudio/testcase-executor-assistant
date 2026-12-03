@@ -2,6 +2,8 @@
 import argparse
 import base64
 import copy
+import io
+import sys
 import json
 import tempfile
 import unittest
@@ -9,6 +11,10 @@ import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
+from contextlib import redirect_stderr, redirect_stdout
+
+from execution_state import (transition as transition_execution_state, current_states,
+                             reconcile_event_journal)
 
 import execution_records as records
 
@@ -49,6 +55,228 @@ class ExecutionRecordsTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def run_cli(self, arguments):
+        output = io.StringIO()
+        with patch.object(sys, 'argv', ['execution_records.py', *arguments]):
+            with redirect_stdout(output), redirect_stderr(output):
+                result = records.main()
+        return result, output.getvalue()
+
+    def lifecycle_ledger(self):
+        ledger = self.root / 'execution-state.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic plan')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='RUNNING', reason='synthetic action')
+        return ledger
+
+    def test_reconcile_cli_handles_absent_event_journal_conservatively(self):
+        ledger = self.lifecycle_ledger()
+        missing_events = self.root / 'not-created-events.jsonl'
+        result, output = self.run_cli([
+            'reconcile', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--events', str(missing_events), '--assessment', str(self.assessment_path)
+        ])
+        self.assertEqual(result, 0, output)
+        self.assertEqual(current_states(ledger, 'fixture-run')[0]['state'], 'OUTCOME_UNKNOWN')
+
+    def test_current_results_keep_execution_state_separate_from_business_verdict(self):
+        self.append([self.event(case='TC-001', step=1), self.event(case='TC-001', step=2)])
+        ledger = self.root / 'report-lifecycle.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic initial attempt')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='RUNNING', reason='synthetic initial run')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='OBSERVATION_RECORDED',
+                                   reason='event_recorded: synthetic event appended')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=2, state='PENDING', reason='synthetic partial retest')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=2, attempt=1, state='PENDING', reason='synthetic initial attempt')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=2, attempt=1, state='RUNNING', reason='synthetic initial run')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=2, attempt=1, state='OBSERVATION_RECORDED',
+                                   reason='event_recorded: synthetic event appended')
+        result = records.current_results(self.manifest, self.load_events(), self.assessment,
+                                         current_states(ledger, 'fixture-run'))[0]
+        self.assertEqual(result['attempt'], 2)
+        self.assertEqual([step['status'] for step in result['steps']], ['NOT RUN', 'NOT RUN'])
+        self.assertEqual(result['steps'][0]['execution_state'], 'PENDING')
+        self.assertEqual(result['steps'][1]['execution_state'], 'NOT RUN IN CURRENT CASE ATTEMPT')
+
+    def test_html_report_displays_lifecycle_state_separately(self):
+        self.append([self.event(case='TC-001', step=1)])
+        ledger = self.root / 'html-lifecycle.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic plan')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='RUNNING', reason='synthetic action')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='OBSERVATION_RECORDED',
+                                   reason='event_recorded: synthetic event appended')
+        self.report(lifecycle=str(ledger))
+        body = (self.root / 'report/execution-report.html').read_text(encoding='utf-8')
+        self.assertIn('执行过程状态', body)
+        self.assertIn('OBSERVATION_RECORDED', body)
+        self.assertIn('执行生命周期', body)
+
+    def test_final_validation_rejects_unresolved_lifecycle_attempt(self):
+        ledger = self.root / 'final-lifecycle.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic pending work')
+        args = argparse.Namespace(manifest=str(self.manifest_path),
+                                  events=str(self.events) if self.events.exists() else None,
+                                  assessment=str(self.assessment_path), context=None, review=None,
+                                  final=True, stopped=False, lifecycle=str(ledger))
+        with self.assertRaisesRegex(ValueError, 'Cannot finalize'):
+            records.validate(args)
+
+    def test_resume_plan_initializes_only_untracked_execute_steps(self):
+        plan = records.build_resume_plan(self.manifest, self.assessment, [], [])
+        rows = [row for row in plan['steps'] if row['assessment_decision'] == 'execute']
+        self.assertTrue(rows)
+        self.assertTrue(all(row['next_action'] == 'INITIALIZE_PENDING' for row in rows))
+        self.assertEqual(plan['automatic_business_retries'], 0)
+
+    def test_resume_plan_never_retries_unknown_outcomes(self):
+        ledger = self.lifecycle_ledger()
+        reconciliation = reconcile_event_journal(ledger, 'fixture-run', [])
+        plan = records.build_resume_plan(self.manifest, self.assessment,
+                                         current_states(ledger, 'fixture-run'), [])
+        row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 1)
+        self.assertEqual(row['lifecycle_state'], 'OUTCOME_UNKNOWN')
+        self.assertEqual(row['next_action'], 'RECONCILE_AUTHORITATIVE_STATE_NO_RETRY')
+        self.assertEqual(plan['automatic_business_retries'], 0)
+
+    def test_resume_plan_reads_business_verdict_only_after_event_recorded(self):
+        ledger = self.lifecycle_ledger()
+        event = self.event(case='TC-001', step=1, attempt=1, status='PASS')
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='OBSERVATION_RECORDED',
+                                   reason='event_recorded: synthetic event appended')
+        plan = records.build_resume_plan(self.manifest, self.assessment,
+                                         current_states(ledger, 'fixture-run'), [event])
+        row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 1)
+        self.assertEqual(row['next_action'], 'READ_BUSINESS_VERDICT')
+        self.assertEqual(row['business_status'], 'PASS')
+
+    def test_resume_plan_does_not_resume_pending_step_without_current_assessment(self):
+        ledger = self.root / 'pending-ledger.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic plan')
+        plan = records.build_resume_plan(self.manifest, None,
+                                         current_states(ledger, 'fixture-run'), [])
+        row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 1)
+        self.assertEqual(row['next_action'], 'ASSESS_PLAN_BEFORE_EXECUTION')
+
+    def test_resume_plan_marks_untouched_steps_not_run_in_latest_case_attempt(self):
+        states = [
+            {'case_id': 'TC-001', 'step': 1, 'attempt': 2, 'state': 'PENDING'},
+            {'case_id': 'TC-001', 'step': 2, 'attempt': 1, 'state': 'OBSERVATION_RECORDED'},
+        ]
+        plan = records.build_resume_plan(self.manifest, self.assessment, states, [])
+        row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 2)
+        self.assertEqual(row['attempt'], 2)
+        self.assertEqual(row['lifecycle_state'], 'NOT RUN IN CURRENT CASE ATTEMPT')
+        self.assertEqual(row['next_action'], 'RECORD_NOT_RUN_FOR_CURRENT_CASE_ATTEMPT')
+
+    def test_resume_plan_flags_plan_revision_mismatch(self):
+        ledger = self.root / 'bound-ledger.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-001',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic plan',
+                                   plan_digest='sha256:old-revision')
+        plan = records.build_resume_plan(self.manifest, self.assessment,
+                                         current_states(ledger, 'fixture-run'), [])
+        row = next(item for item in plan['steps'] if item['case_id'] == 'TC-001' and item['step'] == 1)
+        self.assertEqual(row['next_action'], 'PLAN_REVISION_MISMATCH_REQUIRES_NEW_ATTEMPT')
+
+    def test_resume_cli_reconciles_crash_and_reports_no_automatic_retry(self):
+        ledger = self.lifecycle_ledger()
+        missing_events = self.root / 'resume-no-events.jsonl'
+        result, output = self.run_cli([
+            'resume', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--events', str(missing_events), '--assessment', str(self.assessment_path)
+        ])
+        self.assertEqual(result, 0, output)
+        states = current_states(ledger, 'fixture-run')
+        self.assertEqual(states[0]['state'], 'OUTCOME_UNKNOWN')
+        payload = json.loads(output)
+        self.assertEqual(payload['automatic_business_retries'], 0)
+        row = next(item for item in payload['steps']
+                   if item['case_id'] == 'TC-001' and item['step'] == 1)
+        self.assertEqual(row['next_action'], 'RECONCILE_AUTHORITATIVE_STATE_NO_RETRY')
+
+    def test_cli_rejects_ledger_identity_outside_manifest(self):
+        ledger = self.root / 'foreign-execution-state.json'
+        transition_execution_state(ledger, run_id='fixture-run', case_id='TC-FOREIGN',
+                                   step=1, attempt=1, state='PENDING', reason='synthetic foreign state')
+        result, output = self.run_cli([
+            'state', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--run-id', 'fixture-run'
+        ])
+        self.assertEqual(result, 2)
+        self.assertIn('outside manifest', output)
+
+    def test_cli_cannot_start_a_step_blocked_by_assessment(self):
+        items = [{'case_id': case['id'], 'steps': [step['number'] for step in case['steps']],
+                  'decision': 'execute', 'route': 'web_ui',
+                  'reason': 'synthetic execution scope', 'basis': 'synthetic approved test contract'}
+                 for case in self.manifest['cases']]
+        items[0].update(decision='blocked', route='undetermined',
+                        recommended_owner='synthetic owner',
+                        next_action='resolve synthetic prerequisite')
+        self.make_assessment(items)
+        ledger = self.root / 'blocked-ledger.json'
+        result, output = self.run_cli([
+            'transition', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--assessment', str(self.assessment_path), '--run-id', 'fixture-run',
+            '--case-id', 'TC-001', '--step', '1', '--attempt', '1',
+            '--state', 'RUNNING', '--reason', 'synthetic attempt'
+        ])
+        self.assertEqual(result, 2)
+        self.assertIn('Only an execute-approved', output)
+        self.assertEqual(current_states(ledger, 'fixture-run'), [])
+
+    def test_cli_refuses_recorded_state_without_event_journal(self):
+        ledger = self.lifecycle_ledger()
+        result, output = self.run_cli([
+            'transition', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--run-id', 'fixture-run', '--case-id', 'TC-001', '--step', '1', '--attempt', '1',
+            '--state', 'OBSERVATION_RECORDED', '--reason', 'event_recorded: claimed event',
+            '--assessment', str(self.assessment_path)
+        ])
+        self.assertEqual(result, 2)
+        self.assertIn('--events', output)
+        self.assertEqual(current_states(ledger, 'fixture-run')[0]['state'], 'RUNNING')
+
+    def test_cli_requires_exact_matching_event_attempt(self):
+        ledger = self.lifecycle_ledger()
+        self.append([self.event(case='TC-001', step=1, attempt=2)])
+        result, output = self.run_cli([
+            'transition', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--run-id', 'fixture-run', '--case-id', 'TC-001', '--step', '1', '--attempt', '1',
+            '--state', 'OBSERVATION_RECORDED', '--reason', 'event_recorded: wrong attempt',
+            '--events', str(self.events), '--assessment', str(self.assessment_path)
+        ])
+        self.assertEqual(result, 2)
+        self.assertIn('No validated observation event matches', output)
+        self.assertEqual(current_states(ledger, 'fixture-run')[0]['state'], 'RUNNING')
+
+    def test_cli_accepts_matching_validated_event(self):
+        ledger = self.lifecycle_ledger()
+        self.append([self.event(case='TC-001', step=1, attempt=1)])
+        result, output = self.run_cli([
+            'transition', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
+            '--run-id', 'fixture-run', '--case-id', 'TC-001', '--step', '1', '--attempt', '1',
+            '--state', 'OBSERVATION_RECORDED', '--reason', 'event_recorded: validated event appended',
+            '--events', str(self.events), '--assessment', str(self.assessment_path)
+        ])
+        self.assertEqual(result, 0, output)
+        self.assertEqual(current_states(ledger, 'fixture-run')[0]['state'], 'OBSERVATION_RECORDED')
+
 
     def make_assessment(self, items=None):
         if items is None:
@@ -155,6 +383,23 @@ class ExecutionRecordsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Duplicate observation'):
             self.append(self.event())
         self.assertEqual(self.events.read_bytes(),before)
+
+    def test_lock_contains_owner_metadata_while_journal_is_validated(self):
+        original = records.load_events
+        lock = self.events.with_name('events.jsonl.lock')
+        observed = {}
+
+        def inspect_lock(path, manifest, assessment=None):
+            observed.update(json.loads(lock.read_text(encoding='utf-8')))
+            return original(path, manifest, assessment)
+
+        with patch.object(records, 'load_events', side_effect=inspect_lock):
+            self.append(self.event())
+        self.assertEqual(observed['run_id'], 'fixture-run')
+        self.assertEqual(observed['events'], str(self.events))
+        self.assertEqual(observed['pid'], __import__('os').getpid())
+        self.assertIn('created_at', observed)
+        self.assertFalse(lock.exists())
 
     def test_other_writer_lock_is_respected(self):
         lock=self.events.with_name('events.jsonl.lock');lock.write_text('another writer')
@@ -453,6 +698,25 @@ class ExecutionRecordsTests(unittest.TestCase):
         self.assertEqual(CaseStates(body).states,['NOT RUN','NOT RUN'])
         self.assertIn('synthetic original failure',body)
         self.assertIn('synthetic retest passed',body)
+
+
+    def test_lifecycle_ledger_cannot_overwrite_manifest_source_assessment_or_events(self):
+        protected = [self.manifest_path, Path(self.manifest['source']['path']),
+                     self.assessment_path, self.events]
+        for path in protected:
+            with self.subTest(path=str(path)):
+                with self.assertRaisesRegex(ValueError, "must be distinct"):
+                    records.ensure_distinct_lifecycle_paths(
+                        path, self.manifest, self.manifest_path,
+                        self.assessment_path, self.events)
+        # The ledger's own lock file must not alias another protected input.
+        colliding_lock = Path(str(self.events) + ".lock")
+        with self.assertRaisesRegex(ValueError, "lock paths"):
+            records.ensure_distinct_lifecycle_paths(colliding_lock, self.manifest,
+                                                    self.manifest_path, self.assessment_path,
+                                                    self.events)
+
+
 
 
 if __name__=='__main__':

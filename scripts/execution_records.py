@@ -17,6 +17,9 @@ from html_report import render_html
 from record_contracts import (canonical_digest, plan_digest, evidence_metadata, verify_evidence, normalize_checks,
                               validate_checks, observation_fingerprint, read_review, closure, private_evidence)
 from privacy_export import project_report, sanitize
+from reliability import atomic_write_text
+from execution_state import (transition as transition_execution_state, current_states,
+                             reconcile_event_journal)
 
 STATUSES = ("PASS", "FAIL", "BLOCK", "NOT RUN")
 EXECUTION_METHODS = ("web_ui", "api", "hybrid")
@@ -40,7 +43,7 @@ def read_json(path):
 
 
 def write_json(path, data):
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def check_sources(manifest):
@@ -50,6 +53,24 @@ def check_sources(manifest):
             path = Path(source["path"])
             require(path.is_file() and digest(path) == source["sha256"],
                     f"Source changed or missing ({key}); prepare a new run")
+
+
+def ensure_distinct_lifecycle_paths(ledger_path, manifest, *other_paths):
+    """Protect immutable inputs, their lock files, and the event journal."""
+    ledger = Path(ledger_path).resolve()
+    ledger_paths = {ledger, ledger.with_name(ledger.name + ".lock")}
+    protected = set()
+    for value in other_paths:
+        if value:
+            path = Path(value).resolve()
+            protected.update((path, path.with_name(path.name + ".lock")))
+    for key in ("source", "original_source"):
+        source = manifest.get(key)
+        if source and source.get("path"):
+            path = Path(source["path"]).resolve()
+            protected.update((path, path.with_name(path.name + ".lock")))
+    require(ledger_paths.isdisjoint(protected),
+            "Lifecycle ledger and lock paths must be distinct from manifest, source, assessment, and event journal paths")
 
 
 def manifest_fingerprint(manifest):
@@ -154,7 +175,7 @@ def assess(args):
     write_json(output, plan)
     if plan.get('schema_version') == 2:
         archive_plan(output.parent, plan)
-    markdown.write_text(assessment_markdown(plan), encoding="utf-8")
+    atomic_write_text(markdown, assessment_markdown(plan))
     return {"assessment": str(output), "overall": plan["overall"], "steps": sum(len(i["steps"]) for i in plan["items"])}
 
 
@@ -498,7 +519,19 @@ def append_events(args):
     descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     temporary = None
     try:
+        # Leave ownership metadata to diagnose locks left by crashed processes.
+        # Never auto-delete a stale-looking lock: PID reuse/shared filesystems make
+        # that unsafe without confirming that no writer is active.
+        lock_info = json.dumps({
+            "pid": os.getpid(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "run_id": manifest["run_id"],
+            "events": str(target),
+        }, ensure_ascii=False).encode("utf-8")
+        os.write(descriptor, lock_info)
+        os.fsync(descriptor)
         os.close(descriptor)
+        descriptor = None
         existing = load_events(target, manifest, assessment) if target.exists() else []
         if assessment and assessment.get('schema_version') == 2:
             archive_plan(Path(args.assessment).resolve().parent, assessment)
@@ -514,23 +547,25 @@ def append_events(args):
             if 'evidence_metadata' in event:
                 verify_evidence(event, filenames)
             event['evidence_metadata'] = evidence_metadata(filenames)
-        # Validation paths must resolve relative to the journal, not the batch file.
+        # Validate the complete new journal before one atomic replacement. This avoids
+        # leaving a truncated JSONL tail if the process or filesystem fails mid-append.
         payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in [*existing, *incoming])
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".jsonl",
+        # Reserve a unique sibling so validation cannot overwrite existing evidence
+        # or an input whose name happens to match a deterministic temporary path.
+        with tempfile.NamedTemporaryFile(prefix=f".{target.name}.validation.", suffix=".jsonl",
                                          dir=target.parent, delete=False) as handle:
             temporary = Path(handle.name)
-            handle.write(payload)
-        validated = load_events(temporary, manifest, assessment)
-        additions = validated[len(existing):]
-        needs_lf = target.exists() and target.stat().st_size > 0 and not target.read_bytes().endswith(b"\n")
-        with target.open("ab") as handle:
-            if needs_lf:
-                handle.write(b"\n")
-            handle.write("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in additions).encode("utf-8"))
-            handle.flush()
-            os.fsync(handle.fileno())
+        try:
+            atomic_write_text(temporary, payload)
+            validated = load_events(temporary, manifest, assessment)
+            additions = validated[len(existing):]
+            atomic_write_text(target, payload)
+        finally:
+            temporary.unlink(missing_ok=True)
         return {"events": str(target), "appended": len(additions), "total": len(validated)}
     finally:
+        if descriptor is not None:
+            os.close(descriptor)
         if temporary is not None:
             temporary.unlink(missing_ok=True)
         lock.unlink(missing_ok=True)
@@ -544,21 +579,46 @@ def aggregate(statuses):
     return "PASS" if statuses and all(s == "PASS" for s in statuses) else "NOT RUN"
 
 
-def current_results(manifest, events, assessment=None):
+def current_results(manifest, events, assessment=None, lifecycle_states=None):
     planned = {(i["case_id"], s): i for i in assessment["items"] for s in i["steps"]} if assessment else {}
+    lifecycle_enabled = lifecycle_states is not None
+    lifecycle_states = lifecycle_states or []
+    lifecycle = {(item["case_id"], item["step"]): item for item in lifecycle_states}
     results = []
     for case in manifest["cases"]:
         history = [e for e in events if e["case_id"] == case["id"]]
-        attempt = max((e["attempt"] for e in history), default=1)
+        lifecycle_attempts = [item["attempt"] for item in lifecycle_states if item["case_id"] == case["id"]]
+        attempt = max([e["attempt"] for e in history] + lifecycle_attempts, default=1)
         latest = {e["step"]: e for e in history if e["attempt"] == attempt}
         steps = []
         for step in case["steps"]:
             event = latest.get(step["number"])
+            lifecycle_item = lifecycle.get((case["id"], step["number"]))
+            lifecycle_state = (lifecycle_item["state"] if lifecycle_item and lifecycle_item["attempt"] == attempt
+                               else "NOT RUN IN CURRENT CASE ATTEMPT" if lifecycle_item else "UNTRACKED") if lifecycle_enabled else None
+            if not lifecycle_enabled:
+                lifecycle_reason = "未执行"
+            elif lifecycle_item and lifecycle_item["attempt"] == attempt:
+                lifecycle_reason = lifecycle_item.get("reason", "生命周期状态未提供原因")
+            elif lifecycle_item:
+                lifecycle_reason = (f"当前 case attempt {attempt} 未记录此步骤；上一 attempt "
+                                    f"{lifecycle_item['attempt']} 状态为 {lifecycle_item['state']}："
+                                    f"{lifecycle_item.get('reason', '')}")
+            else:
+                lifecycle_reason = f"当前 case attempt {attempt} 没有此步骤的生命周期记录"
             steps.append({**step, "status": event["status"] if event else "NOT RUN",
-                          "actual": event["actual"] if event else "本 attempt 无执行记录",
+                          "actual": event["actual"] if event else
+                          ("执行过程状态：" + lifecycle_state + "；" + lifecycle_reason
+                           if lifecycle_state else "本 attempt 无执行记录"),
                           "evidence": event.get("evidence", []) if event else [],
-                          "reason": event.get("reason", "") if event else "未执行"})
+                          "reason": event.get("reason", "") if event else lifecycle_reason})
             steps[-1]["method"] = event.get("method", "web_ui") if event else "none"
+            if lifecycle_state is not None:
+                steps[-1]["execution_state"] = lifecycle_state
+                if lifecycle_item:
+                    steps[-1]["execution_attempt"] = lifecycle_item["attempt"]
+                    if lifecycle_item.get("plan_digest"):
+                        steps[-1]["lifecycle_plan_digest"] = lifecycle_item["plan_digest"]
             item = planned.get((case["id"], step["number"]))
             if item:
                 steps[-1]["assessment"] = item
@@ -612,8 +672,11 @@ def render_report(manifest, results, stats, context=None, assessment=None):
         c = stats[key]
         lines.append(f"| {label} | {total} | {c['PASS']} | {c['FAIL']} | {c['BLOCK']} | {c['NOT RUN']} |")
     lines += ["", f"用例通过率 PASS/(PASS+FAIL)：{stats['pass_rate']}。"
-              f"本轮判定完成比例 (PASS+FAIL)/纳入用例：{stats['completion_rate']}。", "",
-              f"未纳入本轮的源用例：{', '.join(manifest['excluded_case_ids']) or '无'}。", "",
+              f"本轮判定完成比例 (PASS+FAIL)/纳入用例：{stats['completion_rate']}。", ""]
+    if stats.get('execution_states'):
+        lines += ["执行过程状态（独立于业务结论）：" +
+                  json.dumps(stats['execution_states'], ensure_ascii=False) + "。", ""]
+    lines += [f"未纳入本轮的源用例：{', '.join(manifest['excluded_case_ids']) or '无'}。", "",
               f"适配分析建议移交的步骤：{stats.get('referred_steps', 0)}；"
               f"缺条件的步骤：{stats.get('assessment_blocked_steps', 0)}；二者均保留在总量中。", "",
               f"实际已判定步骤层级：{json.dumps(stats.get('executed_methods', {}), ensure_ascii=False)}。", "",
@@ -627,15 +690,16 @@ def render_report(manifest, results, stats, context=None, assessment=None):
     for c in results:
         lines += ["", f"### {c['id']}：{c['title']}", "",
                   f"前提：{'；'.join(c['preconditions']) or '未声明'}", "",
-                  "| 步骤 | 动作 | 预期 | 状态 | 实际层 | 实际/原因 | 证据 |",
-                  "| ---: | --- | --- | --- | --- | --- | --- |"]
+                  "| 步骤 | 动作 | 预期 | 业务结论 | 执行过程状态 | 实际层 | 实际/原因 | 证据 |",
+                  "| ---: | --- | --- | --- | --- | --- | --- | --- |"]
         for s in c["steps"]:
             links = evidence_links(s["evidence"])
             actual = s["actual"]
             if s.get("comparison_basis"):
                 actual += "；判定依据：" + s["comparison_basis"]
             lines.append(f"| {s['number']} | {escape(s['action'])} | {escape(s['expected'])} | "
-                         f"{s['status']} | {s.get('method', 'web_ui')} | {escape(actual)} | {links} |")
+                         f"{s['status']} | {escape(s.get('execution_state', '—'))} | "
+                         f"{s.get('method', 'web_ui')} | {escape(actual)} | {links} |")
     lines += ["", "## 执行前适配结论", ""]
     if assessment:
         lines.append(assessment_markdown(assessment).split("\n", 1)[1])
@@ -791,7 +855,7 @@ def execution_summary(results):
     shared = {s["shared_observation_id"] for c in results for s in c["steps"] if s.get("shared_observation_id")}
     step_counts = counts([s['status'] for c in results for s in c['steps']])
     step_total = sum(step_counts.values())
-    return {"cases": case_counts,
+    summary = {"cases": case_counts,
             "steps": counts([s["status"] for c in results for s in c["steps"]]),
             "pass_rate": f"{case_counts['PASS'] / judged:.1%}" if judged else "N/A",
             "completion_rate": f"{judged / len(results):.1%}" if results else "N/A",
@@ -805,6 +869,11 @@ def execution_summary(results):
             "assessment_blocked_steps": sum(s.get("assessment", {}).get("decision") == "blocked" for c in results for s in c["steps"]),
             "executed_methods": dict(Counter(s.get("method", "web_ui") for c in results for s in c["steps"]
                                              if s["status"] in ("PASS", "FAIL")))}
+    lifecycle_counts = Counter(s.get('execution_state') for case in results for s in case['steps']
+                               if s.get('execution_state'))
+    if lifecycle_counts:
+        summary['execution_states'] = dict(lifecycle_counts)
+    return summary
 
 
 def validate(args):
@@ -814,12 +883,33 @@ def validate(args):
     assessment = load_assessment(Path(args.assessment).resolve() if getattr(args, "assessment", None) else None, manifest)
     event_path = Path(args.events).resolve() if args.events else None
     events = load_events(event_path, manifest, assessment)
-    results = current_results(manifest, events, assessment)
+    lifecycle_path = getattr(args, 'lifecycle', None)
+    lifecycle_states, lifecycle_reconciliation = None, None
+    if lifecycle_path:
+        ensure_distinct_lifecycle_paths(lifecycle_path, manifest, args.manifest, event_path,
+                                        getattr(args, "assessment", None))
+        validate_lifecycle_scope(lifecycle_path, manifest)
+        lifecycle_reconciliation = reconcile_event_journal(lifecycle_path, manifest['run_id'], events)
+        lifecycle_states = current_states(lifecycle_path, manifest['run_id'])
+    results = current_results(manifest, events, assessment, lifecycle_states)
     read_context(Path(args.context).resolve(), manifest) if getattr(args, "context", None) else None
     review_path = getattr(args, 'review', None)
     review = read_review(read_json(Path(review_path)), manifest, events, results, assessment) if review_path else None
+    final_requested = getattr(args, 'final', False)
+    if lifecycle_path and final_requested:
+        active = [item for item in lifecycle_states
+                  if item['state'] in ('PENDING', 'RUNNING', 'OUTCOME_UNKNOWN', 'RECONCILING')]
+        untracked = [(case['id'], step['number']) for case in results for step in case['steps']
+                     if step.get('execution_state') in ('UNTRACKED', 'NOT RUN IN CURRENT CASE ATTEMPT')]
+        require(not active and not untracked,
+                "Cannot finalize: lifecycle has unresolved or untracked steps; run resume and resolve every current case attempt")
+    lifecycle_summary = None
+    if lifecycle_path:
+        lifecycle_summary = {'reconciliation': lifecycle_reconciliation,
+                             'states': lifecycle_states}
     return {"valid": True, "observations": len(events), 'observations_digest': observation_fingerprint(manifest, events, assessment),
-            'closure': closure(results, review, getattr(args, 'final', False), getattr(args, 'stopped', False)),
+            'closure': closure(results, review, final_requested, getattr(args, 'stopped', False)),
+            **({"execution_lifecycle": lifecycle_summary} if lifecycle_summary is not None else {}),
             **execution_summary(results)}
 
 
@@ -847,12 +937,17 @@ def bundle_report(output, events=None):
 
 
 def report(args):
-    validate(args)
+    validation = validate(args)
     manifest = read_json(Path(args.manifest))
     assessment = load_assessment(Path(args.assessment).resolve() if getattr(args, "assessment", None) else None, manifest)
     event_path = Path(args.events).resolve() if args.events else None
     events = load_events(event_path, manifest, assessment)
-    results = current_results(manifest, events, assessment)
+    lifecycle_path = getattr(args, 'lifecycle', None)
+    if lifecycle_path:
+        ensure_distinct_lifecycle_paths(lifecycle_path, manifest, args.manifest, event_path,
+                                        getattr(args, "assessment", None))
+    lifecycle_states = current_states(lifecycle_path, manifest['run_id']) if lifecycle_path else None
+    results = current_results(manifest, events, assessment, lifecycle_states)
     context = read_context(Path(args.context).resolve(), manifest) if getattr(args, "context", None) else {}
     stats = execution_summary(results)
     review_path = getattr(args, 'review', None)
@@ -883,6 +978,7 @@ def report(args):
                    "execution_context": context,
                    "assessment": assessment,
                    'quality_review': review, 'closure': state,
+                   'execution_lifecycle': validation.get('execution_lifecycle'),
                    "workbook_delivery": "pending" if xlsx and mode == "plan" else "generated" if xlsx else "not_requested",
                    "excluded_case_ids": manifest["excluded_case_ids"], "summary": stats, "cases": results}
         safe = project_report(private_data, output)
@@ -892,18 +988,17 @@ def report(args):
             write_json(output / 'test-data.json', safe['execution_context'])
         if assessment:
             write_json(output / 'assessment.json', safe['assessment'])
-            (output / 'assessment.md').write_text(assessment_markdown(safe['assessment']), encoding='utf-8')
+            atomic_write_text(output / 'assessment.md', assessment_markdown(safe['assessment']))
         if review:
             write_json(output / 'quality-review.json', safe['quality_review'])
         delivery = ("\nExcel 尚待生成：当前为回填计划模式，需按 writeback-plan.json 完成执行副本并核验后交付。\n"
                     if xlsx and mode == "plan" else "")
         safe_manifest = {**manifest, 'source': safe['source'], 'context': safe['context']}
         narrative = review_markdown(safe)
-        (output / "execution-report.md").write_text(narrative + render_report(safe_manifest, safe['cases'], stats,
-                                                     safe['execution_context'], safe['assessment']) + delivery,
-                                                    encoding="utf-8")
-        (output / "execution-report.html").write_text(render_html(safe, evidence_root=output),
-                                                      encoding="utf-8")
+        atomic_write_text(output / "execution-report.md",
+                          narrative + render_report(safe_manifest, safe['cases'], stats,
+                                                    safe['execution_context'], safe['assessment']) + delivery)
+        atomic_write_text(output / "execution-report.html", render_html(safe, evidence_root=output))
     finally:
         if wb:
             wb.close()
@@ -931,6 +1026,107 @@ def review_markdown(data):
     return '\n'.join(lines) + '\n'
 
 
+
+def validate_lifecycle_scope(ledger_path, manifest):
+    """Ensure every lifecycle identity belongs to the frozen run manifest."""
+    require(isinstance(manifest, dict) and isinstance(manifest.get('run_id'), str),
+            "Invalid manifest for lifecycle operation")
+    cases = manifest.get('cases')
+    require(isinstance(cases, list), "Manifest cases must be an array")
+    case_map = {item['id']: item for item in cases}
+    states = current_states(ledger_path, manifest['run_id'])
+    require(all(item['case_id'] in case_map
+                and 1 <= item['step'] <= len(case_map[item['case_id']].get('steps', []))
+                for item in states),
+            "Execution lifecycle contains case_id/step outside manifest")
+    return states
+
+
+
+def build_resume_plan(manifest, assessment, states, events):
+    """Describe safe next actions without replaying or executing business operations."""
+    state_map = {(item['case_id'], item['step']): item for item in states}
+    event_map = {(item['case_id'], item['step'], item['attempt']): item for item in events}
+    latest_events = {}
+    case_attempts = {}
+    for item in states:
+        case_attempts[item['case_id']] = max(case_attempts.get(item['case_id'], 0), item['attempt'])
+    for event in events:
+        key = (event['case_id'], event['step'])
+        if key not in latest_events or event['attempt'] > latest_events[key]['attempt']:
+            latest_events[key] = event
+        case_attempts[event['case_id']] = max(case_attempts.get(event['case_id'], 0), event['attempt'])
+    planned = {(item['case_id'], number): item
+               for item in assessment['items'] for number in item['steps']} if assessment else {}
+    rows = []
+    for case in manifest['cases']:
+        for step in case['steps']:
+            key = (case['id'], step['number'])
+            state = state_map.get(key)
+            event = event_map.get((case['id'], step['number'], state['attempt'])) if state else None
+            latest_event = latest_events.get(key)
+            plan = planned.get(key)
+            decision = plan['decision'] if plan else 'unassessed'
+            case_attempt = case_attempts.get(case['id'], 0)
+            if latest_event and latest_event['attempt'] == case_attempt and (state is None or state['attempt'] < case_attempt):
+                event = latest_event
+                lifecycle, action = 'UNTRACKED', 'REVIEW_UNTRACKED_EVENT'
+            elif case_attempt and (state is None or state['attempt'] < case_attempt):
+                if state and state['state'] not in ('OBSERVATION_RECORDED', 'BLOCKED', 'NOT RUN'):
+                    lifecycle, action = 'PRIOR_ATTEMPT_OPEN', 'RESOLVE_PRIOR_ATTEMPT_BEFORE_CASE_RETEST'
+                else:
+                    lifecycle, action = 'NOT RUN IN CURRENT CASE ATTEMPT', 'RECORD_NOT_RUN_FOR_CURRENT_CASE_ATTEMPT'
+                event = None
+            elif state is None and key in latest_events:
+                event = latest_events[key]
+                action, lifecycle = 'REVIEW_UNTRACKED_EVENT', 'UNTRACKED'
+            elif state is None and decision == 'execute':
+                action, lifecycle = 'INITIALIZE_PENDING', 'UNTRACKED'
+            elif state is None and decision == 'blocked':
+                action, lifecycle = 'RESOLVE_ASSESSMENT_BLOCK', 'UNTRACKED'
+            elif state is None and decision == 'refer':
+                action, lifecycle = 'RECORD_HANDOFF_OR_NOT_RUN', 'UNTRACKED'
+            elif state is None:
+                action, lifecycle = 'ASSESS_BEFORE_EXECUTION', 'UNTRACKED'
+            else:
+                lifecycle = state['state']
+                if lifecycle == 'PENDING':
+                    active_digest = assessment.get('plan_digest') if assessment else None
+                    bound_digest = state.get('plan_digest')
+                    if plan is None:
+                        action = 'ASSESS_PLAN_BEFORE_EXECUTION'
+                    elif decision != 'execute':
+                        action = 'ASSESSMENT_NO_LONGER_APPROVES_EXECUTION'
+                    elif bound_digest is not None and bound_digest != active_digest:
+                        action = 'PLAN_REVISION_MISMATCH_REQUIRES_NEW_ATTEMPT'
+                    elif active_digest is not None and bound_digest is None:
+                        action = 'LEGACY_UNBOUND_ATTEMPT_REVIEW'
+                    else:
+                        action = 'READY_TO_EXECUTE'
+                elif lifecycle in ('OUTCOME_UNKNOWN', 'RECONCILING', 'RUNNING'):
+                    action = 'RECONCILE_AUTHORITATIVE_STATE_NO_RETRY'
+                elif lifecycle == 'OBSERVATION_RECORDED':
+                    action = 'READ_BUSINESS_VERDICT'
+                elif lifecycle == 'BLOCKED':
+                    action = 'RECHECK_PREREQUISITE_THEN_START_EXPLICIT_NEW_ATTEMPT'
+                else:
+                    action = 'REQUIRES_EXPLICIT_NEW_ATTEMPT'
+            row_attempt = (case_attempt if lifecycle == 'NOT RUN IN CURRENT CASE ATTEMPT'
+                           else state['attempt'] if state else event['attempt'] if event else None)
+            rows.append({
+                'case_id': case['id'], 'step': step['number'],
+                'attempt': row_attempt,
+                'lifecycle_state': lifecycle, 'assessment_decision': decision,
+                'next_action': action,
+                'business_status': event.get('status') if event else None,
+                'plan_digest': state.get('plan_digest') if state else event.get('plan_digest') if event else None,
+            })
+    counts_by_action = {}
+    for row in rows:
+        counts_by_action[row['next_action']] = counts_by_action.get(row['next_action'], 0) + 1
+    return {'run_id': manifest['run_id'], 'steps': rows, 'action_counts': counts_by_action,
+            'automatic_business_retries': 0}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -951,6 +1147,7 @@ def main():
     rep.add_argument("--out-dir", required=True)
     rep.add_argument("--context")
     rep.add_argument("--assessment")
+    rep.add_argument("--lifecycle", help="Optional execution-state ledger; keeps in-progress/unknown states separate in reports")
     rep.add_argument('--review')
     rep.add_argument('--final', action='store_true')
     rep.add_argument('--stopped', action='store_true')
@@ -966,6 +1163,7 @@ def main():
     val.add_argument("--events")
     val.add_argument("--context")
     val.add_argument("--assessment")
+    val.add_argument("--lifecycle", help="Optional execution-state ledger; validates current execution lifecycle")
     val.add_argument('--review')
     ana = commands.add_parser("assess", help="Validate a reasoned execution plan; does not infer suitability or run tests")
     ana.add_argument("--manifest", required=True)
@@ -974,13 +1172,116 @@ def main():
     ana.add_argument('--previous')
     ana.add_argument('--events', help='Required on revisions once observation journal exists')
     rev = commands.add_parser('review-template', help='Create an observation-bound draft; Agent supplies quality judgment')
-    for name in ('manifest', 'assessment', 'events', 'out'):
+    for name in ('manifest', 'assessment', 'events', 'out', 'lifecycle'):
         rev.add_argument('--' + name, required=name in ('manifest', 'assessment', 'out'))
+    lifecycle = commands.add_parser('transition', help='Record a legal execution lifecycle transition, separate from PASS/FAIL')
+    lifecycle.add_argument('--ledger', required=True)
+    lifecycle.add_argument('--manifest', required=True)
+    lifecycle.add_argument('--run-id', required=True)
+    lifecycle.add_argument('--case-id', required=True)
+    lifecycle.add_argument('--step', type=int, required=True)
+    lifecycle.add_argument('--attempt', type=int, required=True)
+    lifecycle.add_argument('--state', choices=('PENDING', 'RUNNING', 'OUTCOME_UNKNOWN', 'RECONCILING',
+                                               'OBSERVATION_RECORDED', 'BLOCKED', 'NOT RUN'), required=True)
+    lifecycle.add_argument('--reason', required=True)
+    lifecycle.add_argument('--events', help='Validated observation journal; required to record OBSERVATION_RECORDED')
+    lifecycle.add_argument('--assessment', help='Assessment bound to the observation journal')
+    state = commands.add_parser('state', help='Show current execution lifecycle states')
+    state.add_argument('--ledger', required=True)
+    state.add_argument('--manifest', required=True)
+    state.add_argument('--run-id', required=True)
+    reconcile = commands.add_parser('reconcile', help='Recover lifecycle states against the validated event journal')
+    reconcile.add_argument('--ledger', required=True)
+    reconcile.add_argument('--manifest', required=True)
+    reconcile.add_argument('--events', required=True)
+    reconcile.add_argument('--assessment')
+    resume = commands.add_parser('resume', help='Reconcile and report safe next actions without executing business operations')
+    resume.add_argument('--ledger', required=True)
+    resume.add_argument('--manifest', required=True)
+    resume.add_argument('--events', required=True)
+    resume.add_argument('--assessment')
     args = parser.parse_args()
     try:
         require(getattr(args, "header_row", 1) >= 1, "Header row must be positive")
-        result = {"prepare": prepare, "append": append_events, "validate": validate, "report": report,
-                  "assess": assess, 'review-template': review_template}[args.command](args)
+        if args.command == 'transition':
+            manifest = read_json(Path(args.manifest))
+            require(manifest.get('run_id') == args.run_id,
+                    "Execution lifecycle run_id must match manifest")
+            ensure_distinct_lifecycle_paths(args.ledger, manifest, args.manifest,
+                                            args.assessment, args.events)
+            validate_lifecycle_scope(args.ledger, manifest)
+            case = next((item for item in manifest.get('cases', []) if item.get('id') == args.case_id), None)
+            require(case is not None and 1 <= args.step <= len(case.get('steps', [])),
+                    "Execution lifecycle case_id/step must exist in manifest")
+            assessment = load_assessment(
+                Path(args.assessment).resolve() if args.assessment else None, manifest)
+            plan_item = next((item for item in assessment['items']
+                              if item['case_id'] == args.case_id and args.step in item['steps']), None) if assessment else None
+            if assessment:
+                require(plan_item is not None, "Lifecycle case/step is absent from the assessment")
+                if args.state == 'RUNNING':
+                    require(plan_item['decision'] == 'execute',
+                            "Only an execute-approved assessment step may enter PENDING/RUNNING")
+                if plan_item['decision'] == 'refer':
+                    require(args.state in ('PENDING', 'NOT RUN', 'OBSERVATION_RECORDED'),
+                            "Referred assessment steps cannot enter RUNNING")
+                if plan_item['decision'] == 'blocked':
+                    require(args.state in ('PENDING', 'BLOCKED', 'NOT RUN', 'OBSERVATION_RECORDED'),
+                            "Blocked assessment steps cannot enter RUNNING")
+            current = next((item for item in current_states(args.ledger, args.run_id)
+                            if item['case_id'] == args.case_id and item['step'] == args.step), None)
+            if current and current['attempt'] == args.attempt:
+                plan_digest = current.get('plan_digest')
+                if plan_digest is not None:
+                    require(assessment is not None and assessment.get('plan_digest') == plan_digest,
+                            "This lifecycle attempt is bound to a different assessment; use its archived plan")
+            else:
+                plan_digest = assessment.get('plan_digest') if assessment else None
+            if args.state == 'OBSERVATION_RECORDED':
+                require(args.events, "OBSERVATION_RECORDED requires --events; a reason string is not evidence")
+                events = load_events(Path(args.events).resolve(), manifest, assessment)
+                matching = next((event for event in events
+                                 if event['case_id'] == args.case_id and event['step'] == args.step
+                                 and event['attempt'] == args.attempt), None)
+                require(matching is not None,
+                        "No validated observation event matches this case/step/attempt")
+                if current and current['attempt'] == args.attempt and current['state'] == 'PENDING':
+                    require(matching['status'] in ('BLOCK', 'NOT RUN'),
+                            "PENDING may record only a BLOCK/NOT RUN event; judged observations require RUNNING")
+                if plan_digest is not None:
+                    require(matching.get('plan_digest') == plan_digest,
+                            "Observation event plan_digest does not match the lifecycle attempt")
+            result = transition_execution_state(args.ledger, run_id=args.run_id, case_id=args.case_id,
+                                                 step=args.step, attempt=args.attempt,
+                                                 state=args.state, reason=args.reason,
+                                                 plan_digest=plan_digest)
+        elif args.command == 'state':
+            manifest = read_json(Path(args.manifest))
+            require(manifest.get('run_id') == args.run_id,
+                    "Execution lifecycle run_id must match manifest")
+            ensure_distinct_lifecycle_paths(args.ledger, manifest, args.manifest)
+            states = validate_lifecycle_scope(args.ledger, manifest)
+            result = {"states": states}
+        elif args.command in ('reconcile', 'resume'):
+            manifest = read_json(Path(args.manifest))
+            check_sources(manifest)
+            ensure_distinct_lifecycle_paths(args.ledger, manifest, args.manifest,
+                                            args.events, args.assessment)
+            validate_lifecycle_scope(args.ledger, manifest)
+            assessment = load_assessment(
+                Path(args.assessment).resolve() if args.assessment else None, manifest)
+            event_path = Path(args.events).resolve()
+            # An absent journal means no durable observation is available; interrupted
+            # RUNNING/RECONCILING attempts must become unknown, never silently retried.
+            events = load_events(event_path if event_path.is_file() else None, manifest, assessment)
+            reconciliation = reconcile_event_journal(args.ledger, manifest['run_id'], events)
+            result = reconciliation if args.command == 'reconcile' else {
+                'reconciliation': reconciliation,
+                **build_resume_plan(manifest, assessment,
+                                    current_states(args.ledger, manifest['run_id']), events)}
+        else:
+            result = {"prepare": prepare, "append": append_events, "validate": validate, "report": report,
+                      "assess": assess, 'review-template': review_template}[args.command](args)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (ValueError, OSError, KeyError, TypeError) as exc:
