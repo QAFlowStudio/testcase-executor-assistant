@@ -126,13 +126,16 @@ def evaluate(scorecard, root):
         weighted = sum(WEIGHTS[name] * score / 4 for name, score in dimension_scores.items())
         zero_critical = sorted(name for name in CRITICAL_DIMENSIONS
                                if dimension_scores[name] == 0)
-        passed = weighted >= 95 and not zero_critical and not critical
+        zero_scenarios = sorted(scenario_id for scenario_id, item in by_id.items()
+                                if item['score'] == 0)
+        passed = weighted >= 95 and not zero_critical and not zero_scenarios and not critical
         results[agent] = {
             "score": round(weighted, 2),
             "score_out_of_100": round(weighted, 2),
             "score_out_of_10": round(weighted / 10, 2),
             "dimension_scores_out_of_4": dimension_scores,
             "critical_zero_dimensions": zero_critical,
+            "critical_zero_scenarios": zero_scenarios,
             "critical_issues": critical,
             "status": "PASS_9.5_GATE" if passed else "BELOW_9.5_GATE",
             "scenarios": by_id,

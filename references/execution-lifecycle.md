@@ -6,7 +6,7 @@ This ledger records what the Agent is doing. It is deliberately separate from th
 
 | State | Meaning | Next allowed states |
 | --- | --- | --- |
-| `PENDING` | This attempt is registered; no action should have started | `RUNNING`, `BLOCKED`, `NOT RUN` |
+| `PENDING` | This attempt is registered; no business action has started, including blocked/referred work | `RUNNING` for execute-approved work; `BLOCKED`, `NOT RUN`; `OBSERVATION_RECORDED` only with a validated BLOCK/NOT RUN event |
 | `RUNNING` | The Agent is performing the planned action/observation | `OUTCOME_UNKNOWN`, `OBSERVATION_RECORDED`, `BLOCKED`, `NOT RUN` |
 | `OUTCOME_UNKNOWN` | A side effect may have happened, but its result is not known | `RECONCILING` only |
 | `RECONCILING` | The Agent is checking authoritative system state and existing evidence | `OBSERVATION_RECORDED`, `OUTCOME_UNKNOWN`, or a justified `RUNNING` |
@@ -22,16 +22,18 @@ For each case/step/attempt, persist each transition before proceeding:
 
 ```powershell
 python scripts/execution_records.py transition --ledger work/execution-state.json --manifest work/manifest.json --assessment work/assessment.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state PENDING --reason "scheduled by approved plan"
-python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state RUNNING --reason "starting planned UI observation"
+python scripts/execution_records.py transition --ledger work/execution-state.json --manifest work/manifest.json --assessment work/assessment.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state RUNNING --reason "starting planned UI observation"
 # Execute and capture actual evidence.
 # Append the validated observation to events.jsonl.
-python scripts/execution_records.py transition --ledger work/execution-state.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state OBSERVATION_RECORDED --reason "event_recorded: matching event appended and validated" --events work/events.jsonl --assessment work/assessment.json
+python scripts/execution_records.py transition --ledger work/execution-state.json --manifest work/manifest.json --run-id RUN-001 --case-id TC-001 --step 1 --attempt 1 --state OBSERVATION_RECORDED --reason "event_recorded: matching event appended and validated" --events work/events.jsonl --assessment work/assessment.json
 python scripts/execution_records.py state --ledger work/execution-state.json --manifest work/manifest.json --run-id RUN-001
 # After interruption, reconcile and print safe next actions without executing business operations.
 python scripts/execution_records.py resume --ledger work/execution-state.json --manifest work/manifest.json --events work/events.jsonl --assessment work/assessment.json
 ```
 
 Use `BLOCKED` or `NOT RUN` from `PENDING`/ `RUNNING` only with a concrete reason. The CLI requires `--events` when marking an observation recorded and validates the complete journal plus the exact case/step/attempt match. A reason prefix alone is not accepted as proof. Do not mark an observation recorded until its event has been successfully appended.
+
+Register blocked/referred steps as `PENDING` under their assessment, without performing business actions. They may then end as `BLOCKED`/`NOT RUN` without an event, or transition directly to `OBSERVATION_RECORDED` after a matching BLOCK/NOT RUN event is appended. A PASS/FAIL observation requires the attempt to have entered `RUNNING`; a blocked or referred assessment never authorizes that state.
 
 ## Unknown outcomes and recovery
 

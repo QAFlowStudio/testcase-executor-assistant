@@ -8,7 +8,7 @@ from reliability import atomic_write_text
 
 TERMINAL = {"OBSERVATION_RECORDED", "BLOCKED", "NOT RUN"}
 TRANSITIONS = {
-    "PENDING": {"RUNNING", "BLOCKED", "NOT RUN"},
+    "PENDING": {"RUNNING", "BLOCKED", "NOT RUN", "OBSERVATION_RECORDED"},
     "RUNNING": {"OUTCOME_UNKNOWN", "OBSERVATION_RECORDED", "BLOCKED", "NOT RUN"},
     "OUTCOME_UNKNOWN": {"RECONCILING"},
     "RECONCILING": {"OBSERVATION_RECORDED", "OUTCOME_UNKNOWN", "RUNNING"},
@@ -183,7 +183,13 @@ def reconcile_event_journal(path, run_id, events):
             if recorded_digest is not None:
                 require(matching_event.get("plan_digest") == recorded_digest,
                         f"Lifecycle/event plan_digest conflict for {case_id} step {step} attempt {key[2]}")
-            if state == "RUNNING":
+            if state == "PENDING" and matching_event.get('status') in ('BLOCK', 'NOT RUN'):
+                changes.append(transition(
+                    path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
+                    state="OBSERVATION_RECORDED",
+                    reason="event_recorded: validated nonexecution event recovered from durable journal",
+                    plan_digest=latest_digests.get(key)))
+            elif state == "RUNNING":
                 changes.append(transition(
                     path, run_id=run_id, case_id=case_id, step=step, attempt=key[2],
                     state="OBSERVATION_RECORDED",

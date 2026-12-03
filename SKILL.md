@@ -41,6 +41,7 @@ metadata:
 - 追加工具会先校验完整的新日志，再通过同目录临时文件原子替换发布，避免半条 JSON 记录被当作有效结果。写入失败时保留原日志并调查原因，不手工拼接或修补不完整行。
 - `events.jsonl.lock` 包含持锁 PID、创建时间、run_id 和日志路径，供故障排查。若锁文件残留，先核实 PID/主机/进程及共享存储状态；不能仅凭锁文件年龄或 PID 不存在就自动删除。确认无活动写入者后，才可按项目运维约定清理陈旧锁并重试。
 - 每个正式执行的 case/step/attempt 使用独立的 `execution-state.json` 生命周期台账，按 [执行生命周期](references/execution-lifecycle.md) 记录 `PENDING → RUNNING → ...`。它描述 Agent 执行过程，不代表业务 PASS/FAIL；只有对应观察事件成功追加后才能标记 `OBSERVATION_RECORDED`。
+- `PENDING` 只登记计划与 attempt，不执行业务动作；阻塞和移交步骤也先登记，再记录未执行原因。它们不得进入 `RUNNING`；有对应的已校验 BLOCK/NOT RUN 事件时，可从 `PENDING` 转为 `OBSERVATION_RECORDED`。没有业务事件时分别结束为 `BLOCKED`/`NOT RUN`。
 - `execution-state.json` 及其 `.lock` 必须使用独立路径，不能覆盖 manifest、原始用例源、assessment、`events.jsonl` 或这些文件的锁；CLI 会拒绝此类路径冲突。
 - 若执行计划有 `plan_digest`，每个 attempt 从 `PENDING` 起绑定该摘要；同一 attempt 不得切换计划修订。计划发生变化时，先妥善结束旧 attempt，再用新 attempt 绑定新修订；不得将旧观察改绑到新计划。
 - 从 `RUNNING` 标记 `OBSERVATION_RECORDED` 时，reason 必须以 `event_recorded:` 开头；从 `RECONCILING` 完成核实并记录时以 `verified_and_recorded:` 开头。无法确定副作用是否发生时保持 `OUTCOME_UNKNOWN`，不得用 `BLOCKED` 结束未知写入核实。

@@ -234,7 +234,7 @@ class ExecutionRecordsTests(unittest.TestCase):
             'transition', '--ledger', str(ledger), '--manifest', str(self.manifest_path),
             '--assessment', str(self.assessment_path), '--run-id', 'fixture-run',
             '--case-id', 'TC-001', '--step', '1', '--attempt', '1',
-            '--state', 'PENDING', '--reason', 'synthetic attempt'
+            '--state', 'RUNNING', '--reason', 'synthetic attempt'
         ])
         self.assertEqual(result, 2)
         self.assertIn('Only an execute-approved', output)

@@ -4,7 +4,9 @@
 
 **项目定位：** Agent 负责业务理解、执行决策和结果判断；Python 工具负责用例接入、计划校验、事件记录、证据管理和报告生成。运行辅助脚本不代表业务用例已经执行。
 
-> 当前技能元数据版本：`1.4.0`。本分支包含下一版本的可靠性改进，尚未作为正式版本发布。版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+> 当前技能元数据版本：`1.4.0`。当前代码包含下一版本的可靠性改进，尚未作为正式版本发布。版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+可靠性改进与复现回归已纳入当前代码。完整 Codex/Claude Code 独立行为评测尚未完成，9.5 门槛仍为 `NOT EVALUATED`；代码合并不等于版本发布或业务验收。
 
 ## 核心能力
 
@@ -34,6 +36,8 @@
 | API | 优先复用项目客户端；也可使用 Playwright APIRequestContext 或合适 HTTP 客户端 |
 | 输出 | HTML、Markdown、JSON、Excel 回填副本或待应用计划 |
 | Agent | Codex 优先；Claude Code 通过共享根目录 SKILL 使用相同规范 |
+
+推荐接入 [testcase-design-assistant 测试用例设计助手](https://github.com/QAFlowStudio/testcase-design-assistant)，可从仓库下载设计技能；其九列逐步骤 Excel、`cases.json` 可直接作为本执行助手的输入。
 
 本项目不替代测试人员的发布决策，也不保证自动识别所有需求风险。通过率仅描述已判定范围；必须结合未测项、断言依据和证据充分性评估质量。
 
@@ -73,7 +77,7 @@ git clone https://github.com/QAFlowStudio/testcase-executor-assistant.git (Join-
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements-dev.txt
-python -m unittest discover -s scripts -p 'test_*.py' -v
+.\.venv\Scripts\python -m unittest discover -s scripts -p 'test_*.py' -v
 ```
 
 测试使用本地合成数据和隔离 HTTP 服务，不访问真实业务系统。它们验证工具流程和记录契约，不等同于 Agent 对真实产品的判断能力，也不代表真实业务验收已经完成。

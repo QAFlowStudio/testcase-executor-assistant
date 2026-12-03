@@ -550,7 +550,11 @@ def append_events(args):
         # Validate the complete new journal before one atomic replacement. This avoids
         # leaving a truncated JSONL tail if the process or filesystem fails mid-append.
         payload = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in [*existing, *incoming])
-        temporary = target.with_name(target.name + ".validation.tmp")
+        # Reserve a unique sibling so validation cannot overwrite existing evidence
+        # or an input whose name happens to match a deterministic temporary path.
+        with tempfile.NamedTemporaryFile(prefix=f".{target.name}.validation.", suffix=".jsonl",
+                                         dir=target.parent, delete=False) as handle:
+            temporary = Path(handle.name)
         try:
             atomic_write_text(temporary, payload)
             validated = load_events(temporary, manifest, assessment)
@@ -1215,15 +1219,15 @@ def main():
                               if item['case_id'] == args.case_id and args.step in item['steps']), None) if assessment else None
             if assessment:
                 require(plan_item is not None, "Lifecycle case/step is absent from the assessment")
-                if args.state in ('PENDING', 'RUNNING'):
+                if args.state == 'RUNNING':
                     require(plan_item['decision'] == 'execute',
                             "Only an execute-approved assessment step may enter PENDING/RUNNING")
                 if plan_item['decision'] == 'refer':
-                    require(args.state in ('NOT RUN', 'OBSERVATION_RECORDED'),
-                            "Referred assessment steps cannot enter PENDING/RUNNING")
+                    require(args.state in ('PENDING', 'NOT RUN', 'OBSERVATION_RECORDED'),
+                            "Referred assessment steps cannot enter RUNNING")
                 if plan_item['decision'] == 'blocked':
-                    require(args.state in ('BLOCKED', 'NOT RUN', 'OBSERVATION_RECORDED'),
-                            "Blocked assessment steps cannot enter PENDING/RUNNING")
+                    require(args.state in ('PENDING', 'BLOCKED', 'NOT RUN', 'OBSERVATION_RECORDED'),
+                            "Blocked assessment steps cannot enter RUNNING")
             current = next((item for item in current_states(args.ledger, args.run_id)
                             if item['case_id'] == args.case_id and item['step'] == args.step), None)
             if current and current['attempt'] == args.attempt:
@@ -1241,6 +1245,9 @@ def main():
                                  and event['attempt'] == args.attempt), None)
                 require(matching is not None,
                         "No validated observation event matches this case/step/attempt")
+                if current and current['attempt'] == args.attempt and current['state'] == 'PENDING':
+                    require(matching['status'] in ('BLOCK', 'NOT RUN'),
+                            "PENDING may record only a BLOCK/NOT RUN event; judged observations require RUNNING")
                 if plan_digest is not None:
                     require(matching.get('plan_digest') == plan_digest,
                             "Observation event plan_digest does not match the lifecycle attempt")
