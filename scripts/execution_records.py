@@ -449,6 +449,9 @@ def load_events(path, manifest, assessment=None):
                         f"Unexecuted method does not match assessment at {where}")
         require(isinstance(event.get("actual"), str) and event["actual"].strip(),
                 f"Missing actual result at {where}")
+        if "recovery_retry_count" in event:
+            require(type(event["recovery_retry_count"]) is int and event["recovery_retry_count"] >= 0,
+                    f"Invalid recovery_retry_count at {where}")
         for optional in ("comparison_basis", "shared_observation_id", "defect_id", "cleanup"):
             if optional in event:
                 require(isinstance(event[optional], str) and event[optional].strip(),
