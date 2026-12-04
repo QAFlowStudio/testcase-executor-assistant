@@ -164,10 +164,22 @@ def analyze(observation: dict[str, Any]) -> dict[str, Any]:
 
 
 def decide(observation: dict[str, Any], analysis: dict[str, Any]) -> dict[str, Any]:
-    """Choose a conservative next action; this function does not perform it."""
-    _require(isinstance(analysis, dict) and analysis.get("schema_version") == SCHEMA_VERSION
-             and isinstance(analysis.get("hypotheses"), list), "unsupported analysis")
-    categories = {item["category"] for item in analysis["hypotheses"]}
+    """Choose a conservative next action; reject stale or caller-altered inputs."""
+    _require(isinstance(observation, dict), "observation must be an object")
+    _require(observation.get("schema_version") == SCHEMA_VERSION,
+             "unsupported observation; call perceive first")
+    # Re-run perception against the normalized payload. This catches malformed or
+    # hand-edited observations before any policy branch can consume them.
+    canonical_observation = perceive(observation)
+    _require(canonical_observation == observation,
+             "observation is not canonical; call perceive first")
+    # Analysis is deterministic and must be derived from this exact observation.
+    # Do not let stale, fabricated, or cross-attempt hypotheses steer the action.
+    expected_analysis = analyze(canonical_observation)
+    _require(isinstance(analysis, dict) and analysis == expected_analysis,
+             "analysis does not match the supplied observation; call analyze first")
+    observation = canonical_observation
+    categories = {item["category"] for item in expected_analysis["hypotheses"]}
     hypotheses_by_category = {item["category"]: item for item in analysis["hypotheses"]}
     reasons: list[str] = []
     action = "INVESTIGATE"
