@@ -113,7 +113,7 @@ result = evaluate({
 })
 ```
 
-输出分为 observation、analysis、decision 三部分；observation 保留 run/case/step/attempt 和 assessment 的 `plan_digest`，可追溯到不可变计划修订。适配器不从自由文本错误描述猜测根因：事件 category 映射为通用信号，缺少分类时归为 unknown；需要更细诊断时，Agent 可在事件中提供符合契约的 `diagnostic_signals`。
+输出分为 observation、analysis、decision 三部分；observation 保留 run/case/step/attempt 和 assessment 的 `plan_digest`，可追溯到不可变计划修订。适配器不从自由文本错误描述猜测根因：优先读取显式事件 category；缺少时，仅将已校验的 `observation.kind`（tooling/data/expectation）映射为对应信号，presentation 保持 unknown。需要更细诊断时，Agent 可在事件中提供符合契约的 `diagnostic_signals`，每条信号的 evidence 引用必须指向本事件证据，并按 events.jsonl 所在目录解析。
 
 适配器将结果事件的 `category` 映射为根因信号；未提供分类时只记为 unknown，不从 `actual` 文本推断。若 Agent 已从独立日志/页面/API 证据中识别出更具体的信号，可在新事件中附加：
 
