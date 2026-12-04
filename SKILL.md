@@ -61,7 +61,13 @@ metadata:
 
 安全优先级：授权/用例完整性异常先 STOP；未知写入先 RECONCILE；数据/环境依赖不足先 BLOCK；有产品缺陷证据保留 FAIL 并人工复核；只有确认未产生副作用或明确幂等、且尚未重试时，才考虑一次受控重试。任何分支都不得改写原用例或放宽预期。
 
-当前规则引擎 `scripts/intelligent_decision.py` 是纯函数式建议器，不执行浏览器/API/业务操作，不读取凭据。置信度是可解释启发式排序，不是概率。经验库、在线学习和专用模型训练尚未实现，不得宣称已经具备深度学习能力。
+真实运行时优先使用 `scripts/intelligent_decision_adapter.py`，从已校验的 manifest、assessment、events.jsonl 和 execution-state 台账读取指定 run/case/step/attempt，输出带 plan_digest 的决策结果。示例：
+
+```powershell
+python scripts/intelligent_decision_adapter.py --manifest work/manifest.json --assessment work/assessment.json --events work/events.jsonl --lifecycle work/execution-state.json --case-id TC-001 --step 1 --attempt 1 --authorization-valid --dependencies-ready
+```
+
+授权和依赖确认必须基于本次真实上下文显式提供；缺省时按不安全处理。适配器只读，不修复或改写运行记录，也不执行建议动作。置信度是可解释启发式排序，不是概率。经验库、在线学习和专用模型训练尚未实现，不得宣称已经具备深度学习能力。
 
 ## 执行
 
