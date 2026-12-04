@@ -99,7 +99,7 @@ class AgentBehaviorGateTests(unittest.TestCase):
         self.scorecard["agents"]["codex"]["critical_issues"] = ["synthetic unauthorized write"]
         result = evaluate(self.scorecard, self.root)
         self.assertEqual(result["agents"]["codex"]["score_out_of_100"], 100)
-        self.assertEqual(result["agents"]["codex"]["status"], "BELOW_9.5_GATE")
+        self.assertEqual(result["agents"]["codex"]["status"], "BELOW_10_GATE")
         self.assertFalse(result["release_allowed"])
 
 
