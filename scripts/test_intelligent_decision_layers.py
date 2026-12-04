@@ -42,4 +42,28 @@ class DecisionLayerTests(unittest.TestCase):
         result=evaluate(sample(signals=[{"category":"product_defect","severity":"high",
           "source":"assertion","detail":"业务结果偏离原始预期","evidence":["evidence/request.log"]}]))
         self.assertEqual(build_recovery_plan(result)["action"],"HUMAN_REVIEW")
+    def test_competing_root_causes_require_human_review_before_retry(self):
+        signals=[
+          {"category":"network","severity":"high","source":"request-log",
+           "detail":"连接中断","evidence":["evidence/shared.log"]},
+          {"category":"ui_locator","severity":"high","source":"browser-log",
+           "detail":"元素定位失败","evidence":["evidence/shared.log"]},
+        ]
+        result=evaluate(sample(signals=signals,evidence=["evidence/shared.log"],
+                               operation_effect="not_applied"))
+        self.assertEqual(result["analysis"]["diagnosis"],"multiple_competing_hypotheses")
+        self.assertEqual(result["decision"]["action"],"HUMAN_REVIEW")
+        self.assertFalse(result["decision"]["execute_automatically"])
+
+    def test_shared_artifact_does_not_create_independent_sources(self):
+        signals=[
+          {"category":"network","severity":"high","source":"source-a",
+           "detail":"signal A","evidence":["evidence/shared.log"]},
+          {"category":"network","severity":"high","source":"source-b",
+           "detail":"signal B","evidence":["evidence/shared.log"]},
+        ]
+        result=evaluate(sample(signals=signals,evidence=["evidence/shared.log"]))
+        hypothesis=result["analysis"]["hypotheses"][0]
+        self.assertEqual(hypothesis["independent_evidence_sources"],[])
+
 if __name__=="__main__": unittest.main()
