@@ -49,6 +49,20 @@ metadata:
 - 记录文件原子写入不等于业务动作原子化。创建/更新请求结果未知时仍先查询实际状态，禁止盲目重试。
 - 前置数据创建必须先持久化 `creation_pending` 写前意图，再发业务写请求。请求超时后保留意图，续跑必须使用按场景别名/唯一键及意图ID精确定位的查询；禁止用无作用域列表或第一条结果恢复。唯一匹配对象经验证后转为 `verified`；零条或多条匹配均保持阻塞，不自动再次创建。创建返回对象但验证失败时保留实际 ID，标记 `verification_pending`。
 
+
+## 智能决策：感知 → 分析 → 决策
+
+正式执行中的异常、失败和中断恢复，优先按 [智能决策层](references/intelligent-decision.md) 处理。该层只给出有证据的下一步建议，不替代 Agent 判断、原始用例、assessment、events 或生命周期台账。
+
+1. **感知**：以 run/case/step/attempt 为边界，读取当前生命周期、业务观察、页面/API/环境信号、证据引用、操作副作用状态、授权和依赖状态。先记录事实，不把超时直接解释为失败或未提交。
+2. **分析**：形成一个或多个根因假设，列明支持证据、来源独立性、置信度和缺失证据。证据不足或多个解释接近时明确保留未知，不强行归因。
+3. **决策**：输出 CONTINUE、RECONCILE、RETRY_ONCE、BLOCK、INVESTIGATE、HUMAN_REVIEW 或 STOP，并解释依据及核验要求。决策建议不是执行授权。
+4. **闭环**：获准动作执行后重新感知，按原始预期记录实际观察；不得因恢复动作成功而把原 FAIL 改成 PASS。
+
+安全优先级：授权/用例完整性异常先 STOP；未知写入先 RECONCILE；数据/环境依赖不足先 BLOCK；有产品缺陷证据保留 FAIL 并人工复核；只有确认未产生副作用或明确幂等、且尚未重试时，才考虑一次受控重试。任何分支都不得改写原用例或放宽预期。
+
+当前规则引擎 `scripts/intelligent_decision.py` 是纯函数式建议器，不执行浏览器/API/业务操作，不读取凭据。置信度是可解释启发式排序，不是概率。经验库、在线学习和专用模型训练尚未实现，不得宣称已经具备深度学习能力。
+
 ## 执行
 
 ### 固定基线与准备
@@ -95,6 +109,7 @@ metadata:
 - [质量报告](references/quality-report.md)：完整用例展示、质量评估依据、HTML与pytest-html衔接。
 - [公共能力契约](references/capability-contract.md)：可选能力描述和通用查找/创建/验证入口；先复用项目已有实现。
 - [行为验证](references/behavior-validation.md)：隔离合成场景包、Codex/Claude独立评测及9.5/10验收门槛，区分工具验证与Agent实际判断。
+- [智能决策层](references/intelligent-decision.md)：感知输入、根因分析、证据置信度、安全决策及后续迭代路线。
 - [接入与命令](references/case-intake.md)：源格式、assess/append/validate/report 与回填限制。
 - [API 执行](references/api-execution.md)：独立 API/组合验证的契约、认证和证据。
 - [Playwright UI](references/playwright-ui.md)、[数据准备](references/data-preparation.md)、[结果契约](references/results.md)：按实际执行层及阶段读取。
