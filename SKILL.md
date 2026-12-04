@@ -67,7 +67,7 @@ metadata:
 python scripts/intelligent_decision_adapter.py --manifest work/manifest.json --assessment work/assessment.json --events work/events.jsonl --lifecycle work/execution-state.json --case-id TC-001 --step 1 --attempt 1 --authorization-valid --dependencies-ready
 ```
 
-授权和依赖确认必须基于本次真实上下文显式提供；缺省时按不安全处理。失败事件若没有明确副作用分类，按 unknown 先对账；事件与生命周期尚未对齐或计划摘要冲突时停止决策。适配器只读，不修复或改写运行记录，也不执行建议动作。置信度是可解释启发式排序，不是概率。经验库、在线学习和专用模型训练尚未实现，不得宣称已经具备深度学习能力。
+授权和依赖确认必须基于本次真实上下文显式提供；缺省时按不安全处理。失败事件若没有明确副作用分类，按 unknown 先对账；事件与生命周期尚未对齐或计划摘要冲突时停止决策。重试必须同时具备 FAIL 结论、该根因直接关联的证据，以及副作用未发生或明确幂等的依据；不得仅凭全局存在证据就重试。适配器只读，不修复或改写运行记录，也不执行建议动作。置信度是可解释启发式排序，不是概率。经验库、在线学习和专用模型训练尚未实现，不得宣称已经具备深度学习能力。
 
 ## 执行
 
