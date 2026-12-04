@@ -15,13 +15,20 @@ from intelligent_decision import evaluate
 
 CATEGORY_MAP = {
     "product": "product_defect",
+    "product_defect": "product_defect",
     "environment": "environment",
     "data": "test_data",
+    "test_data": "test_data",
     "authentication": "authorization",
     "authorization": "authorization",
     "tooling": "tooling",
     "requirement": "assertion_ambiguity",
+    "assertion_ambiguity": "assertion_ambiguity",
     "dependency": "environment",
+    "network": "network",
+    "api_contract": "api_contract",
+    "ui_locator": "ui_locator",
+    "unknown": "unknown",
     "scope": "unknown",
 }
 
@@ -71,7 +78,10 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
     status = event.get("status") if event else None
     signals = []
     if event:
-        category = CATEGORY_MAP.get(event.get("category"), "unknown")
+        raw_category = event.get("category")
+        if raw_category is not None and not isinstance(raw_category, str):
+            raise ValueError("event category must be a string")
+        category = CATEGORY_MAP.get(raw_category, "unknown")
         # A missing category is deliberately unknown; the adapter does not infer a root cause
         # from free-form error text or from PASS/FAIL alone.
         signals.append({
