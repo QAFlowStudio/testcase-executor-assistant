@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import execution_records
@@ -31,6 +31,26 @@ CATEGORY_MAP = {
     "unknown": "unknown",
     "scope": "unknown",
 }
+
+
+def _resolve_evidence_reference(reference: str, evidence_base: Path) -> str:
+    """Resolve evidence paths while preserving POSIX-rooted journal references."""
+    windows_path = PureWindowsPath(reference)
+    if reference.startswith("/") and not windows_path.drive:
+        return PurePosixPath(reference).as_posix()
+
+    path = Path(reference)
+    if path.is_absolute():
+        return path.resolve().as_posix()
+
+    # A root-only path (for example, /tmp/run in a synthetic fixture) has no
+    # Windows drive. Keep its POSIX meaning instead of attaching the runner's
+    # current drive, which would make the same journal reference platform-specific.
+    if evidence_base.root and not evidence_base.drive:
+        base = PurePosixPath(str(evidence_base).replace("\\", "/"))
+        return (base / PurePosixPath(reference)).as_posix()
+
+    return (evidence_base / path).resolve().as_posix()
 
 
 def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
@@ -104,8 +124,7 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
                     raise ValueError(f"diagnostic_signals[{index}].evidence must contain non-empty references")
                 if evidence_base is not None:
                     normalized_signal["evidence"] = [
-                        str((Path(ref).resolve() if Path(ref).is_absolute()
-                             else (evidence_base / ref).resolve()))
+                        _resolve_evidence_reference(ref, evidence_base)
                         for ref in normalized_signal["evidence"]
                     ]
             signals.append(normalized_signal)

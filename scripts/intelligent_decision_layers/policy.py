@@ -2,6 +2,8 @@
 from __future__ import annotations
 from typing import Any
 from .contracts import SCHEMA_VERSION, ACTIONS, require as _require
+from .analysis import analyze
+from .perception import perceive
 def decide(observation: dict[str, Any], analysis: dict[str, Any]) -> dict[str, Any]:
     """Choose a conservative next action; reject stale or caller-altered inputs."""
     _require(isinstance(observation, dict), "observation must be an object")
