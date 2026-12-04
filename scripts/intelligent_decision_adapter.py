@@ -24,12 +24,6 @@ CATEGORY_MAP = {
     "dependency": "environment",
     "scope": "unknown",
 }
-OBSERVATION_KIND_MAP = {
-    "tooling": "tooling",
-    "data": "test_data",
-    "expectation": "assertion_ambiguity",
-    "presentation": "unknown",
-}
 
 
 def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
@@ -78,10 +72,6 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
     signals = []
     if event:
         category = CATEGORY_MAP.get(event.get("category"), "unknown")
-        if category == "unknown":
-            observation = event.get("observation")
-            if isinstance(observation, dict):
-                category = OBSERVATION_KIND_MAP.get(observation.get("kind"), "unknown")
         # A missing category is deliberately unknown; the adapter does not infer a root cause
         # from free-form error text or from PASS/FAIL alone.
         signals.append({
