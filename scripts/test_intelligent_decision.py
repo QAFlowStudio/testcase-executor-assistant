@@ -9,7 +9,8 @@ def snapshot(**overrides):
         "run_id": "synthetic-run", "case_id": "TC-001", "step": 1, "attempt": 1,
         "lifecycle_state": "OBSERVATION_RECORDED", "event_status": "FAIL",
         "signals": [{"category": "network", "severity": "high",
-                     "source": "synthetic-http-log", "detail": "request timed out"}],
+                     "source": "synthetic-http-log", "detail": "request timed out",
+                     "evidence": ["evidence/request.log"]}],
         "evidence": ["evidence/request.log"], "operation_effect": "not_applied",
         "retry_count": 0, "authorization_valid": True, "dependencies_ready": True,
         "original_case_unchanged": True,
@@ -49,6 +50,17 @@ class IntelligentDecisionTests(unittest.TestCase):
         self.assertEqual(result["decision"]["action"], "HUMAN_REVIEW")
         self.assertTrue(result["decision"]["preserve_business_verdict"])
         self.assertEqual(result["observation"]["event_status"], "FAIL")
+
+    def test_network_signal_without_linked_evidence_cannot_retry(self):
+        result = evaluate(snapshot(signals=[{
+            "category": "network", "severity": "high",
+            "source": "synthetic-http-log", "detail": "request timed out",
+        }]))
+        self.assertEqual(result["decision"]["action"], "INVESTIGATE")
+
+    def test_non_failure_network_signal_cannot_retry(self):
+        result = evaluate(snapshot(event_status=None, lifecycle_state="RUNNING"))
+        self.assertEqual(result["decision"]["action"], "INVESTIGATE")
 
     def test_retry_limit_is_one(self):
         result = evaluate(snapshot(retry_count=1))
