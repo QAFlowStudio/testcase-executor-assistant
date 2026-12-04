@@ -56,9 +56,7 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
         self.assertEqual(evaluate(first)["decision"]["action"], "RETRY_ONCE")
 
         second = build_snapshot(
-            manifest=self.manifest, events=[], lifecycle_states=[{
-                "case_id": "TC-001", "step": 1, "attempt": 2, "state": "RUNNING",
-            }],
+            manifest=self.manifest, events=[{**event, "attempt": 2}], lifecycle_states=[],
             case_id="TC-001", step=1, attempt=2,
             authorization_valid=True, dependencies_ready=True)
         self.assertEqual(evaluate(second)["decision"]["action"], "INVESTIGATE")
