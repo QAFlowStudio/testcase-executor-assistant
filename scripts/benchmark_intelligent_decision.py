@@ -24,7 +24,7 @@ def percentile(values: list[float], fraction: float) -> float:
     return ordered[index]
 
 
-def make_snapshot(signal_count: int, detail_chars: int) -> dict:
+def make_snapshot(signal_count: int, detail_chars: int, clean_pass: bool = False) -> dict:
     evidence = [f"evidence/item-{index}.log" for index in range(signal_count)]
     signals = [
         {
@@ -42,10 +42,10 @@ def make_snapshot(signal_count: int, detail_chars: int) -> dict:
         "step": 1,
         "attempt": 1,
         "lifecycle_state": "OBSERVATION_RECORDED",
-        "event_status": "FAIL",
+        "event_status": "PASS" if clean_pass else "FAIL",
         "signals": signals,
         "evidence": evidence,
-        "operation_effect": "not_applied",
+        "operation_effect": "not_applicable" if clean_pass else "not_applied",
         "retry_count": 0,
         "authorization_valid": True,
         "dependencies_ready": True,
@@ -53,8 +53,8 @@ def make_snapshot(signal_count: int, detail_chars: int) -> dict:
     }
 
 
-def run_case(iterations: int, warmup: int, signal_count: int, detail_chars: int) -> dict:
-    snapshot = make_snapshot(signal_count, detail_chars)
+def run_case(iterations: int, warmup: int, signal_count: int, detail_chars: int, clean_pass: bool = False) -> dict:
+    snapshot = make_snapshot(signal_count, detail_chars, clean_pass)
     serialized = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
     for _ in range(warmup):
         evaluate(snapshot)
@@ -66,13 +66,14 @@ def run_case(iterations: int, warmup: int, signal_count: int, detail_chars: int)
     return {
         "iterations": iterations,
         "warmup_iterations": warmup,
+        "scenario": "clean_pass_fast_path" if clean_pass else "diagnostic_failure",
         "signal_count": signal_count,
         "detail_chars_per_signal": detail_chars,
         "input_chars": len(serialized),
         "input_bytes_utf8": len(serialized.encode("utf-8")),
         "input_tokens_estimate": (len(serialized) + 3) // 4,
         "token_estimate_note": "rough chars/4 proxy; not actual tokenizer or host-model usage",
-        "pipeline_stage_calls_per_iteration": {"perceive": 1, "analyze": 1, "decide": 1},
+        "pipeline_stage_calls_per_iteration": {"perceive": 1, "analyze": 0 if clean_pass else 1, "decide": 1},
         "latency_ms": {
             "p50": round(statistics.median(samples_ms), 3),
             "p95": round(percentile(samples_ms, 0.95), 3),
@@ -102,6 +103,7 @@ def main() -> None:
             or not sizes or any(size < 1 for size in sizes)):
         parser.error("iterations/detail-chars/signal sizes must be positive; warmup cannot be negative")
     results = [run_case(args.iterations, args.warmup, size, args.detail_chars) for size in sizes]
+    results.insert(0, run_case(args.iterations, args.warmup, 0, args.detail_chars, clean_pass=True))
     print(json.dumps({
         "benchmark": "deterministic_decision_pipeline",
         "runtime": "python",
