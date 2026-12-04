@@ -47,6 +47,7 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
             "diagnostic_signals": [{
                 "category": "network", "severity": "high",
                 "source": "api-response-log", "detail": "连接中断且服务端确认未提交",
+                "evidence": ["evidence/tool.log"],
             }],
         }
         first = build_snapshot(
