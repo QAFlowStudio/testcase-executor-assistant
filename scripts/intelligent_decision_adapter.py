@@ -72,6 +72,7 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
             "severity": "high" if status == "FAIL" else "medium",
             "source": "events.jsonl",
             "detail": event.get("actual") or event.get("reason") or f"Recorded status: {status}",
+            "evidence": event.get("evidence", []),
         })
         diagnostic_signals = event.get("diagnostic_signals", [])
         if not isinstance(diagnostic_signals, list):
