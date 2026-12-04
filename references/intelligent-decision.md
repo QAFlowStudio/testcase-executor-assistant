@@ -86,7 +86,7 @@
 
 ## 四、实现与使用
 
-纯 Python 规则引擎位于 `scripts/intelligent_decision.py`，无第三方依赖：
+纯 Python 规则引擎位于 `scripts/intelligent_decision.py`；`scripts/intelligent_decision_adapter.py` 将现有的 manifest、assessment、events.jsonl 与 execution-state 台账接入决策层。适配器复用 `execution_records` 的来源、计划、事件和证据校验，不写入或修复任何运行记录；只读取指定的 case/step/attempt。
 
 ```python
 from intelligent_decision import evaluate
@@ -113,7 +113,15 @@ result = evaluate({
 })
 ```
 
-输出分为 observation、analysis、decision 三部分。规则引擎不访问网络、不读取凭据、不操作浏览器或业务 API。输入由 Agent 从现有工具与证据中整理。
+输出分为 observation、analysis、decision 三部分；observation 保留 run/case/step/attempt 和 assessment 的 `plan_digest`，可追溯到不可变计划修订。适配器不从自由文本错误描述猜测根因：事件 category 映射为通用信号，缺少分类时归为 unknown；需要更细诊断时，Agent 可在事件中提供符合契约的 `diagnostic_signals`。
+
+从真实运行记录生成决策建议（需显式确认授权和依赖状态；未传入时默认 fail-closed）：
+
+```powershell
+python scripts/intelligent_decision_adapter.py --manifest work/manifest.json --assessment work/assessment.json --events work/events.jsonl --lifecycle work/execution-state.json --case-id TC-001 --step 1 --attempt 1 --authorization-valid --dependencies-ready
+```
+
+`--authorization-valid` 与 `--dependencies-ready` 是本次调用者的显式确认，不会从“存在事件”或“计划允许执行”推断授权/依赖已满足。适配器只打印建议，不执行重试、对账、阻塞解除或其他业务操作。未知写入仍必须走既有 `resume/reconcile` 和权威状态核验流程。
 
 运行回归：
 
@@ -124,7 +132,7 @@ python -m unittest discover -s scripts -p 'test_intelligent_decision.py' -v
 ## 五、迭代路线
 
 - **阶段 1（当前）**：固定输入/输出契约、可解释规则、保守决策和合成回归测试。
-- **阶段 2**：将真实执行事件映射为统一信号；为决策输出增加与现有 run/attempt/plan digest 的关联；通过行为场景验证 Agent 是否正确采集证据。
+- **阶段 2（适配器已落地，行为评测待完成）**：将已校验的事件和生命周期台账映射为统一信号；决策输出绑定 run/attempt/plan digest；通过合成测试验证映射和安全边界。仍需 Codex/Claude Code 行为场景验证 Agent 是否正确采集证据。
 - **阶段 3**：积累经人工确认的根因与处理结果，建立可检索的案例库；相似案例只作为分析证据，不直接授权自动操作。
 - **阶段 4**：有足够高质量标注数据后，评估统计/机器学习模型用于根因排序；模型输出必须经过规则安全门，且与规则基线做离线对比。
 
