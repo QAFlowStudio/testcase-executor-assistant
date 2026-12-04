@@ -126,7 +126,7 @@ python scripts/intelligent_decision_adapter.py --manifest work/manifest.json --a
 运行回归：
 
 ```powershell
-python -m unittest discover -s scripts -p 'test_intelligent_decision.py' -v
+python -m unittest discover -s scripts -p 'test_intelligent_decision*.py' -v
 ```
 
 ## 五、迭代路线
