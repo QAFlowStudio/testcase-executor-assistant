@@ -121,7 +121,7 @@ result = evaluate({
 python scripts/intelligent_decision_adapter.py --manifest work/manifest.json --assessment work/assessment.json --events work/events.jsonl --lifecycle work/execution-state.json --case-id TC-001 --step 1 --attempt 1 --authorization-valid --dependencies-ready
 ```
 
-`--authorization-valid` 与 `--dependencies-ready` 是本次调用者的显式确认，不会从“存在事件”或“计划允许执行”推断授权/依赖已满足。适配器只打印建议，不执行重试、对账、阻塞解除或其他业务操作。未知写入仍必须走既有 `resume/reconcile` 和权威状态核验流程。
+`--authorization-valid` 与 `--dependencies-ready` 是本次调用者的显式确认，不会从“存在事件”或“计划允许执行”推断授权/依赖已满足。失败事件若未明确标注 `operation_effect`，适配器按 unknown 处理，先建议 RECONCILE，避免把写入失败误当作未产生副作用。事件与生命周期状态未完成对账、或 `plan_digest` 不一致时拒绝生成决策。适配器只打印建议，不执行重试、对账、阻塞解除或其他业务操作。未知写入仍必须走既有 `resume/reconcile` 和权威状态核验流程。
 
 运行回归：
 
