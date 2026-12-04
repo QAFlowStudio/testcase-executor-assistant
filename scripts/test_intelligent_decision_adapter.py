@@ -108,6 +108,21 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
         self.assertEqual(snapshot["plan_digest"], "sealed-plan")
         self.assertEqual(evaluate(snapshot)["observation"]["plan_digest"], "sealed-plan")
 
+    def test_block_event_matches_blocked_lifecycle(self):
+        event = {
+            "case_id": "TC-001", "step": 1, "attempt": 1, "status": "BLOCK",
+            "category": "environment", "actual": "依赖服务不可用", "evidence": [],
+        }
+        lifecycle = {
+            "case_id": "TC-001", "step": 1, "attempt": 1, "state": "BLOCKED",
+        }
+        snapshot = build_snapshot(
+            manifest=self.manifest, events=[event], lifecycle_states=[lifecycle],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=True, dependencies_ready=False)
+        self.assertEqual(snapshot["lifecycle_state"], "BLOCKED")
+        self.assertEqual(evaluate(snapshot)["decision"]["action"], "BLOCK")
+
     def test_rejects_event_not_reconciled_in_lifecycle(self):
         event = {"case_id": "TC-001", "step": 1, "attempt": 1, "status": "PASS",
                  "actual": "已观察", "evidence": []}
