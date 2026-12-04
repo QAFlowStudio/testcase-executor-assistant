@@ -63,6 +63,16 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
                 case_id="TC-001", step=1, attempt=1,
                 authorization_valid=True, dependencies_ready=True)
 
+    def test_decision_context_retains_assessment_digest(self):
+        event = {"case_id": "TC-001", "step": 1, "attempt": 1, "status": "PASS",
+                 "actual": "已观察", "evidence": [], "plan_digest": "sealed-plan"}
+        snapshot = build_snapshot(
+            manifest=self.manifest, events=[event], lifecycle_states=[],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=True, dependencies_ready=True)
+        self.assertEqual(snapshot["plan_digest"], "sealed-plan")
+        self.assertEqual(evaluate(snapshot)["observation"]["plan_digest"], "sealed-plan")
+
     def test_rejects_plan_digest_conflict(self):
         event = {"case_id": "TC-001", "step": 1, "attempt": 1, "status": "PASS",
                  "actual": "已观察", "evidence": [], "plan_digest": "event-plan"}
