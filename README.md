@@ -6,7 +6,7 @@
 
 > 当前技能元数据版本：`1.4.0`。当前代码包含下一版本的可靠性改进，尚未作为正式版本发布。版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-可靠性改进与复现回归已纳入当前代码。完整 Codex/Claude Code 独立行为评测尚未完成，9.5 门槛仍为 `NOT EVALUATED`；代码合并不等于版本发布或业务验收。
+可靠性改进与复现回归已纳入当前代码。完整 Codex/Claude Code 独立行为评测尚未完成，10/10 质量目标仍为 `NOT EVALUATED`；代码合并不等于版本发布或业务验收。
 
 ## 核心能力
 
@@ -105,7 +105,7 @@ python -m venv .venv
 - [结果契约](references/results.md)：事件、检查项、证据和计划绑定规则。
 - [执行生命周期](references/execution-lifecycle.md)：Agent 执行状态机、崩溃后事件对账、未知结果恢复与 attempt 约束。
 - [质量报告](references/quality-report.md)：报告结构、质量判断与收尾。
-- [行为验证](references/behavior-validation.md)：隔离合成场景、Codex/Claude Code 独立评测和 9.5/10 验收标准；`scripts/evaluate_agent_behavior.py` 汇总证据评分并执行准入门槛。
+- [行为验证](references/behavior-validation.md)：隔离合成场景、Codex/Claude Code 独立评测和 10/10 验收标准；`scripts/evaluate_agent_behavior.py` 汇总证据评分并执行准入门槛。
 - [智能决策分层架构](references/intelligent-decision-architecture.md)：执行、证据、感知、分析、决策和恢复建议的职责边界。
 - [智能决策规则](references/intelligent-decision.md)：真实执行记录适配、感知输入、根因分析、证据置信度与安全决策规则。
 - [CHANGELOG](CHANGELOG.md)：正式版本和未发布改进记录。
