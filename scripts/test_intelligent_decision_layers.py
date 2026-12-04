@@ -31,6 +31,36 @@ class DecisionLayerTests(unittest.TestCase):
         self.assertEqual(perception.call_count, 1)
         self.assertEqual(analysis.call_count, 1)
 
+    def test_clean_pass_skips_unneeded_analysis_but_keeps_perception(self):
+        import intelligent_decision_layers.pipeline as pipeline
+        snapshot = sample(
+            event_status="PASS",
+            lifecycle_state="OBSERVATION_RECORDED",
+            signals=[],
+            evidence=[],
+            operation_effect="not_applicable",
+        )
+        with patch.object(pipeline, "analyze", wraps=pipeline.analyze) as analysis:
+            result = pipeline.evaluate(snapshot)
+        self.assertEqual(analysis.call_count, 0)
+        self.assertTrue(result["analysis"]["skipped"])
+        self.assertEqual(result["decision"]["action"], "CONTINUE")
+
+    def test_pass_with_diagnostic_signal_still_runs_full_analysis(self):
+        import intelligent_decision_layers.pipeline as pipeline
+        snapshot = sample(
+            event_status="PASS",
+            lifecycle_state="OBSERVATION_RECORDED",
+            signals=[{"category":"authorization","severity":"high","source":"auth-log",
+                      "detail":"授权异常信号","evidence":["evidence/request.log"]}],
+            evidence=["evidence/request.log"],
+            operation_effect="not_applicable",
+        )
+        with patch.object(pipeline, "analyze", wraps=pipeline.analyze) as analysis:
+            result = pipeline.evaluate(snapshot)
+        self.assertEqual(analysis.call_count, 1)
+        self.assertEqual(result["decision"]["action"], "STOP")
+
     def test_recovery_guidance_never_executes(self):
         plan=build_recovery_plan(evaluate(sample()))
         self.assertFalse(plan["execute_automatically"]); self.assertTrue(plan["preserve_business_verdict"])
