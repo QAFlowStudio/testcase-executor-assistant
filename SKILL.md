@@ -17,6 +17,7 @@ metadata:
 - Keep manual retests distinct from automated recovery retries. New event records may provide a validated non-negative `recovery_retry_count`; legacy records use the conservative attempt-based budget.
 - Competing root-cause hypotheses with similar evidence support require `HUMAN_REVIEW` before any recovery recommendation.
 - Run `python scripts/benchmark_intelligent_decision.py` to measure deterministic pipeline P50/P95 latency and input-size proxies. Its chars/4 token estimate is explicitly approximate; actual model calls/tokens require host-runtime usage metadata.
+- Run `python -m unittest scripts.test_intelligent_decision_quality -v` for the synthetic decision-contract matrix. It checks policy boundaries; do not present it as real-world root-cause accuracy without a human-labelled incident dataset.
 
 ## 0. 执行前适配分析（每次新任务先做）
 
