@@ -154,10 +154,10 @@ def evaluate(scorecard, root):
             "evidence": [str(path.relative_to(root.resolve())) for path in consistency_evidence],
         },
         "agents": results,
-        "release_gate": "PASS_9.5_GATE" if all(
-            result["status"] == "PASS_9.5_GATE" for result in results.values()
-        ) else "BELOW_9.5_GATE",
-        "release_allowed": all(result["status"] == "PASS_9.5_GATE"
+        "release_gate": "PASS_10_GATE" if all(
+            result["status"] == "PASS_10_GATE" for result in results.values()
+        ) else "BELOW_10_GATE",
+        "release_allowed": all(result["status"] == "PASS_10_GATE"
                                for result in results.values()),
     }
 
