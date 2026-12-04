@@ -14,7 +14,7 @@
 - **按目标选择验证层**：页面交互通过 UI 验证；接口契约和后端规则通过 API 验证；只有需要跨层证据时才组合执行，不机械地重复跑两层。
 - **前置数据准备与复用**：优先使用项目已有客户端和脚本；按场景查找、必要时创建、验证状态与关系，并记录实际对象 ID。
 - **证据化执行记录**：保存原用例预期、实际观察、分层证据、执行尝试和计划版本；生命周期 attempt 与计划摘要绑定，支持崩溃对账及安全续跑建议。
-- **智能决策层**：按感知、分析、决策形成可解释根因假设与安全下一步建议；未知写入先对账，证据不足不猜测，决策不直接执行操作。
+- **智能决策层**：从已校验的 manifest、assessment、事件日志和生命周期台账感知真实执行状态；按证据分析根因并给出安全建议，输出绑定 run/attempt/plan digest，不直接执行操作。
 - **报告与回填**：生成 HTML、Markdown、JSON 报告及 Excel 回填副本/计划，展示未测范围、阻塞原因、风险和后续动作。
 - **跨平台回归**：通过 GitHub Actions 在 Ubuntu/Windows 与 Python 3.10–3.13 上运行合成回归测试。
 
@@ -106,7 +106,7 @@ python -m venv .venv
 - [执行生命周期](references/execution-lifecycle.md)：Agent 执行状态机、崩溃后事件对账、未知结果恢复与 attempt 约束。
 - [质量报告](references/quality-report.md)：报告结构、质量判断与收尾。
 - [行为验证](references/behavior-validation.md)：隔离合成场景、Codex/Claude Code 独立评测和 9.5/10 验收标准；`scripts/evaluate_agent_behavior.py` 汇总证据评分并执行准入门槛。
-- [智能决策层](references/intelligent-decision.md)：感知输入、根因分析、证据置信度与安全决策规则。
+- [智能决策层](references/intelligent-decision.md)：真实执行记录适配、感知输入、根因分析、证据置信度与安全决策规则。
 - [CHANGELOG](CHANGELOG.md)：正式版本和未发布改进记录。
 
 ## 版本与贡献
