@@ -56,7 +56,8 @@ def _resolve_evidence_reference(reference: str, evidence_base: Path) -> str:
 def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
                    lifecycle_states: list[dict[str, Any]], case_id: str,
                    step: int, attempt: int, authorization_valid: bool,
-                   dependencies_ready: bool, evidence_base: Path | None = None) -> dict[str, Any]:
+                   dependencies_ready: bool, evidence_base: Path | None = None,
+                   require_lifecycle: bool = False) -> dict[str, Any]:
     """Build one decision input from already validated run artifacts."""
     case = next((item for item in manifest.get("cases", []) if item.get("id") == case_id), None)
     if (case is None or type(step) is not int or step < 1
@@ -76,6 +77,8 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
     lifecycle = lifecycle_matches[0] if lifecycle_matches else None
     if lifecycle and lifecycle.get("attempt") != attempt:
         raise ValueError("Requested attempt is not the latest lifecycle attempt")
+    if require_lifecycle and lifecycle is None:
+        raise ValueError("A validated lifecycle ledger entry is required; event presence cannot prove OBSERVATION_RECORDED")
     if event is None and lifecycle is None:
         raise ValueError("No validated event or lifecycle record exists for this attempt")
     if event and lifecycle and lifecycle.get("attempt") != event.get("attempt"):
@@ -83,7 +86,7 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
     if event and lifecycle and lifecycle.get("plan_digest") and event.get("plan_digest") != lifecycle["plan_digest"]:
         raise ValueError("Lifecycle/event plan_digest mismatch")
 
-    state = lifecycle.get("state") if lifecycle else "OBSERVATION_RECORDED"
+    state = lifecycle.get("state") if lifecycle else None
     if event and lifecycle:
         allowed_states = {
             "PASS": {"OBSERVATION_RECORDED"},
@@ -96,6 +99,9 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
     if not event and lifecycle and state == "OBSERVATION_RECORDED":
         raise ValueError("Lifecycle says OBSERVATION_RECORDED but the matching validated event is missing")
     status = event.get("status") if event else None
+    if state is None:
+        # Compatibility for direct synthetic callers only; the file-loading path is strict.
+        state = "OBSERVATION_RECORDED"
     signals = []
     if event:
         raw_category = event.get("category")
@@ -149,7 +155,9 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
         "evidence": evidence,
         "operation_effect": operation_effect,
         "idempotent": (event or {}).get("idempotent") is True,
-        "retry_count": attempt - 1,
+        # Explicit metadata distinguishes automated recovery from a manual retest.
+        # Legacy records fall back conservatively: every earlier attempt consumes the retry budget.
+        "retry_count": (event or {}).get("recovery_retry_count", attempt - 1),
         "authorization_valid": authorization_valid is True,
         "dependencies_ready": dependencies_ready is True,
         # check_sources/load_assessment/load_events below validate the frozen source and plan.
@@ -169,14 +177,14 @@ def load_run_snapshot(*, manifest_path: str, case_id: str, step: int, attempt: i
         Path(assessment_path).resolve() if assessment_path else None, manifest)
     events_file = Path(events_path).resolve() if events_path else None
     events = execution_records.load_events(events_file, manifest, assessment)
-    lifecycle_states = []
-    if lifecycle_path:
-        lifecycle_states = current_states(Path(lifecycle_path).resolve(), manifest["run_id"])
+    if not lifecycle_path:
+        raise ValueError("--lifecycle is required; event records alone cannot establish lifecycle completion")
+    lifecycle_states = current_states(Path(lifecycle_path).resolve(), manifest["run_id"])
     return build_snapshot(
         manifest=manifest, events=events, lifecycle_states=lifecycle_states,
         case_id=case_id, step=step, attempt=attempt,
         authorization_valid=authorization_valid, dependencies_ready=dependencies_ready,
-        evidence_base=events_file.parent if events_file else None)
+        evidence_base=events_file.parent if events_file else None, require_lifecycle=True)
 
 
 def main() -> None:
