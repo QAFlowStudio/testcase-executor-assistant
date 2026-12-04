@@ -99,8 +99,9 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
                 raise ValueError(f"diagnostic_signals[{index}] must be an object")
             normalized_signal = dict(signal)
             if "evidence" in normalized_signal:
-                if not isinstance(normalized_signal["evidence"], list):
-                    raise ValueError(f"diagnostic_signals[{index}].evidence must be an array")
+                refs = normalized_signal["evidence"]
+                if not isinstance(refs, list) or any(not isinstance(ref, str) or not ref.strip() for ref in refs):
+                    raise ValueError(f"diagnostic_signals[{index}].evidence must contain non-empty references")
                 if evidence_base is not None:
                     normalized_signal["evidence"] = [
                         str((Path(ref).resolve() if Path(ref).is_absolute()
