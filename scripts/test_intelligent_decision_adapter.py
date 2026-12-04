@@ -198,7 +198,7 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
 
     def test_manual_retest_can_be_distinguished_from_recovery_retry(self):
         event = {"case_id": "TC-001", "step": 1, "attempt": 2, "status": "FAIL",
-                 "category": "tooling", "actual": "工具调用失败",
+                 "category": "network", "actual": "工具调用失败",
                  "evidence": ["evidence/tool.log"], "operation_effect": "not_applied",
                  "recovery_retry_count": 0,
                  "diagnostic_signals": [{"category": "network", "severity": "high",
