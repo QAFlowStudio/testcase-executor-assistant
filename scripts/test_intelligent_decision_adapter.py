@@ -27,6 +27,18 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
         self.assertEqual(result["observation"]["event_status"], "FAIL")
         self.assertEqual(result["observation"]["evidence"], ["evidence/actual.txt"])
 
+    def test_failed_event_without_side_effect_classification_requires_reconciliation(self):
+        event = {
+            "case_id": "TC-001", "step": 1, "attempt": 1, "status": "FAIL",
+            "category": "product", "actual": "写入后状态不符", "evidence": [],
+        }
+        snapshot = build_snapshot(
+            manifest=self.manifest, events=[event], lifecycle_states=[],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=True, dependencies_ready=True)
+        self.assertEqual(snapshot["operation_effect"], "unknown")
+        self.assertEqual(evaluate(snapshot)["decision"]["action"], "RECONCILE")
+
     def test_unknown_lifecycle_without_event_requires_reconciliation(self):
         lifecycle = {"case_id": "TC-001", "step": 1, "attempt": 1, "state": "OUTCOME_UNKNOWN"}
         snapshot = build_snapshot(
