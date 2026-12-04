@@ -151,6 +151,30 @@ class IntelligentDecisionTests(unittest.TestCase):
         self.assertEqual(many["hypotheses"][0]["evidence_sources"], [])
         self.assertEqual(many["hypotheses"][0]["unverified_sources"], ["log-a", "log-b"])
 
+    def test_same_artifact_cannot_be_counted_as_independent_sources(self):
+        one = analyze(perceive(snapshot(signals=[{
+            "category": "network", "severity": "high", "source": "source-a",
+            "detail": "timeout", "evidence": ["evidence/shared.log"],
+        }])))
+        duplicated_attribution = analyze(perceive(snapshot(signals=[
+            {"category": "network", "severity": "high", "source": "source-a",
+             "detail": "timeout", "evidence": ["evidence/shared.log"]},
+            {"category": "network", "severity": "high", "source": "source-b",
+             "detail": "same timeout copied from same log", "evidence": ["evidence/shared.log"]},
+        ])))
+        self.assertEqual(one["hypotheses"][0]["confidence"],
+                         duplicated_attribution["hypotheses"][0]["confidence"])
+
+    def test_distinct_artifacts_can_support_independent_sources(self):
+        result = analyze(perceive(snapshot(signals=[
+            {"category": "network", "severity": "high", "source": "source-a",
+             "detail": "timeout", "evidence": ["evidence/a.log"]},
+            {"category": "network", "severity": "high", "source": "source-b",
+             "detail": "service health failure", "evidence": ["evidence/b.log"]},
+        ], evidence=["evidence/a.log", "evidence/b.log"])))
+        self.assertEqual(result["hypotheses"][0]["evidence_sources"], ["source-a", "source-b"])
+        self.assertGreater(result["hypotheses"][0]["confidence"], 0.0)
+
     def test_decision_rejects_analysis_from_a_different_observation(self):
         observation = perceive(snapshot())
         stale_analysis = analyze(perceive(snapshot(
