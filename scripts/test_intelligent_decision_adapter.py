@@ -109,7 +109,7 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
         self.assertEqual(snapshot["plan_digest"], "sealed-plan")
         self.assertEqual(evaluate(snapshot)["observation"]["plan_digest"], "sealed-plan")
 
-    def test_observation_kind_maps_to_supported_root_cause(self):
+    def test_observation_kind_is_not_misclassified_as_root_cause(self):
         event = {
             "case_id": "TC-001", "step": 1, "attempt": 1, "status": "FAIL",
             "actual": "前置数据不存在", "evidence": ["C:/run/evidence/data.txt"],
@@ -120,7 +120,7 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
             manifest=self.manifest, events=[event], lifecycle_states=[],
             case_id="TC-001", step=1, attempt=1,
             authorization_valid=True, dependencies_ready=True)
-        self.assertEqual(snapshot["signals"][0]["category"], "test_data")
+        self.assertEqual(snapshot["signals"][0]["category"], "unknown")
 
     def test_diagnostic_evidence_is_resolved_from_journal_directory(self):
         evidence_path = "/tmp/run/evidence/request.log"
