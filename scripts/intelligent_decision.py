@@ -147,6 +147,7 @@ def analyze(observation: dict[str, Any]) -> dict[str, Any]:
         hypotheses.append({
             "category": category, "confidence": confidence,
             "evidence_sources": sources,
+            "independent_evidence_sources": sorted(independent_sources),
             "unverified_sources": unverified_sources,
             "signals": [item["detail"] for item in signals],
             "evidence": evidence_refs,
