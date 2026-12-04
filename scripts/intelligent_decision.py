@@ -123,17 +123,19 @@ def analyze(observation: dict[str, Any]) -> dict[str, Any]:
 
     hypotheses = []
     for category, signals in grouped.items():
-        sources = sorted({item["source"] for item in signals})
+        sources = sorted({item["source"] for item in signals if item["evidence"]})
+        unverified_sources = sorted({item["source"] for item in signals if not item["evidence"]})
         severity = max(SEVERITY_WEIGHT[item["severity"]] for item in signals)
-        # Confidence requires independent evidence sources; repeated messages from one
-        # source cannot inflate it. This is an explainable heuristic, not ML probability.
-        source_factor = min(1.0, 0.45 + 0.2 * (len(sources) - 1))
+        # Only sources attached to concrete evidence can contribute to independence.
+        # Repeated messages from one source cannot inflate confidence.
+        source_factor = min(1.0, 0.45 + 0.2 * max(0, len(sources) - 1))
         evidence_refs = sorted({ref for item in signals for ref in item["evidence"]})
         evidence_factor = min(1.0, 0.55 + 0.15 * (len(evidence_refs) > 0))
         confidence = round(min(0.95, severity * source_factor * evidence_factor), 2)
         hypotheses.append({
             "category": category, "confidence": confidence,
             "evidence_sources": sources,
+            "unverified_sources": unverified_sources,
             "signals": [item["detail"] for item in signals],
             "evidence": evidence_refs,
         })
