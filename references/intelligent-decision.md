@@ -119,13 +119,15 @@ result = evaluate({
 
 ```json
 {
+  "evidence": ["evidence/request.log"],
   "operation_effect": "not_applied",
   "diagnostic_signals": [
     {
       "category": "network",
       "severity": "high",
       "source": "api-response-log",
-      "detail": "请求超时，且关联请求记录显示未提交"
+      "detail": "请求超时，且关联请求记录显示未提交",
+      "evidence": ["evidence/request.log"]
     }
   ]
 }
