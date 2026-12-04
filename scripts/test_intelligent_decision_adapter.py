@@ -160,7 +160,7 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
         event = {"case_id": "TC-001", "step": 1, "attempt": 1, "status": "PASS",
                  "actual": "已观察", "evidence": []}
         lifecycle = {"case_id": "TC-001", "step": 1, "attempt": 1, "state": "RUNNING"}
-        with self.assertRaisesRegex(ValueError, "not reconciled"):
+        with self.assertRaisesRegex(ValueError, "conflicts with the lifecycle terminal state"):
             build_snapshot(
                 manifest=self.manifest, events=[event], lifecycle_states=[lifecycle],
                 case_id="TC-001", step=1, attempt=1,
