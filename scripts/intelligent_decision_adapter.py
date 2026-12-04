@@ -53,6 +53,10 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
         raise ValueError("Lifecycle/event plan_digest mismatch")
 
     state = lifecycle.get("state") if lifecycle else "OBSERVATION_RECORDED"
+    if event and lifecycle and state != "OBSERVATION_RECORDED":
+        raise ValueError("A matching event exists but lifecycle has not reconciled it to OBSERVATION_RECORDED")
+    if not event and lifecycle and state == "OBSERVATION_RECORDED":
+        raise ValueError("Lifecycle says OBSERVATION_RECORDED but the matching validated event is missing")
     status = event.get("status") if event else None
     signals = []
     if event:
