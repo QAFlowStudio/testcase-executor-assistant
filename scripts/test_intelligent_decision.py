@@ -1,0 +1,85 @@
+"""Synthetic regression tests for perception -> analysis -> decision."""
+import unittest
+
+from intelligent_decision import analyze, decide, evaluate, perceive
+
+
+def snapshot(**overrides):
+    value = {
+        "run_id": "synthetic-run", "case_id": "TC-001", "step": 1, "attempt": 1,
+        "lifecycle_state": "OBSERVATION_RECORDED", "event_status": "FAIL",
+        "signals": [{"category": "network", "severity": "high",
+                     "source": "synthetic-http-log", "detail": "request timed out"}],
+        "evidence": ["evidence/request.log"], "operation_effect": "not_applied",
+        "retry_count": 0, "authorization_valid": True, "dependencies_ready": True,
+        "original_case_unchanged": True,
+    }
+    value.update(overrides)
+    return value
+
+
+class IntelligentDecisionTests(unittest.TestCase):
+    def test_transient_failure_recommends_one_safe_retry(self):
+        result = evaluate(snapshot())
+        self.assertEqual(result["decision"]["action"], "RETRY_ONCE")
+        self.assertFalse(result["decision"]["execute_automatically"])
+        self.assertTrue(result["decision"]["preserve_business_verdict"])
+
+    def test_unknown_write_must_reconcile_before_retry(self):
+        result = evaluate(snapshot(operation_effect="unknown", lifecycle_state="OUTCOME_UNKNOWN"))
+        self.assertEqual(result["decision"]["action"], "RECONCILE")
+
+    def test_unknown_write_takes_priority_over_network_signal(self):
+        result = evaluate(snapshot(operation_effect="unknown"))
+        self.assertNotEqual(result["decision"]["action"], "RETRY_ONCE")
+
+    def test_authorization_issue_stops(self):
+        result = evaluate(snapshot(authorization_valid=False))
+        self.assertEqual(result["decision"]["action"], "STOP")
+
+    def test_unmet_data_dependency_blocks(self):
+        result = evaluate(snapshot(dependencies_ready=False))
+        self.assertEqual(result["decision"]["action"], "BLOCK")
+
+    def test_product_failure_is_not_healed_or_relabelled(self):
+        result = evaluate(snapshot(signals=[{
+            "category": "product_defect", "severity": "high",
+            "source": "synthetic-ui-observation", "detail": "saved status differs from expected",
+        }]))
+        self.assertEqual(result["decision"]["action"], "HUMAN_REVIEW")
+        self.assertTrue(result["decision"]["preserve_business_verdict"])
+        self.assertEqual(result["observation"]["event_status"], "FAIL")
+
+    def test_retry_limit_is_one(self):
+        result = evaluate(snapshot(retry_count=1))
+        self.assertEqual(result["decision"]["action"], "INVESTIGATE")
+
+    def test_ambiguous_hypotheses_require_review(self):
+        result = evaluate(snapshot(signals=[
+            {"category": "network", "severity": "medium", "source": "s1", "detail": "timeout"},
+            {"category": "environment", "severity": "medium", "source": "s2", "detail": "service unavailable"},
+        ]))
+        self.assertEqual(result["analysis"]["diagnosis"], "multiple_competing_hypotheses")
+        self.assertEqual(result["decision"]["action"], "BLOCK")
+
+    def test_missing_evidence_does_not_claim_root_cause(self):
+        obs = perceive(snapshot(evidence=[], signals=[]))
+        result = analyze(obs)
+        self.assertEqual(result["diagnosis"], "insufficient_evidence")
+        self.assertTrue(result["evidence_gaps"])
+
+    def test_original_case_mutation_stops_pipeline(self):
+        result = evaluate(snapshot(original_case_unchanged=False))
+        self.assertEqual(result["decision"]["action"], "STOP")
+
+    def test_invalid_signal_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "unsupported signal category"):
+            perceive(snapshot(signals=[{"category": "made_up", "source": "x", "detail": "y"}]))
+
+    def test_confidence_is_explicitly_not_probability(self):
+        result = evaluate(snapshot())
+        self.assertFalse(result["analysis"]["confidence_is_probability"])
+
+
+if __name__ == "__main__":
+    unittest.main()
