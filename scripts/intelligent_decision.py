@@ -123,14 +123,26 @@ def analyze(observation: dict[str, Any]) -> dict[str, Any]:
 
     hypotheses = []
     for category, signals in grouped.items():
-        sources = sorted({item["source"] for item in signals if item["evidence"]})
-        unverified_sources = sorted({item["source"] for item in signals if not item["evidence"]})
+        source_evidence: dict[str, set[str]] = defaultdict(set)
+        for item in signals:
+            source_evidence[item["source"]].update(item["evidence"])
+        sources = sorted(source for source, refs in source_evidence.items() if refs)
+        unverified_sources = sorted(source for source, refs in source_evidence.items() if not refs)
         severity = max(SEVERITY_WEIGHT[item["severity"]] for item in signals)
-        # Only sources attached to concrete evidence can contribute to independence.
-        # Repeated messages from one source cannot inflate confidence.
-        source_factor = min(1.0, 0.45 + 0.2 * max(0, len(sources) - 1))
         evidence_refs = sorted({ref for item in signals for ref in item["evidence"]})
-        evidence_factor = min(1.0, 0.55 + 0.15 * (len(evidence_refs) > 0))
+        # A source is independent only when it contributes at least one artifact
+        # not also attributed to another source in this hypothesis. Merely attaching
+        # the same log/screenshot to several labels must not inflate confidence.
+        evidence_owners: dict[str, set[str]] = defaultdict(set)
+        for source, refs in source_evidence.items():
+            for ref in refs:
+                evidence_owners[ref].add(source)
+        independent_sources = {
+            source for source, refs in source_evidence.items()
+            if any(evidence_owners[ref] == {source} for ref in refs)
+        }
+        source_factor = min(1.0, 0.45 + 0.2 * max(0, len(independent_sources) - 1))
+        evidence_factor = min(1.0, 0.55 + 0.15 * bool(evidence_refs))
         confidence = round(min(0.95, severity * source_factor * evidence_factor), 2)
         hypotheses.append({
             "category": category, "confidence": confidence,
