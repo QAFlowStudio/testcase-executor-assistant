@@ -136,6 +136,21 @@ class IntelligentDecisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported signal category"):
             perceive(snapshot(signals=[{"category": "made_up", "source": "x", "detail": "y"}]))
 
+    def test_unverified_sources_do_not_inflate_confidence(self):
+        one = analyze(perceive(snapshot(
+            evidence=[], signals=[{
+                "category": "network", "severity": "high",
+                "source": "same-log", "detail": "timeout",
+            }])))
+        many = analyze(perceive(snapshot(
+            evidence=[], signals=[
+                {"category": "network", "severity": "high", "source": "log-a", "detail": "timeout"},
+                {"category": "network", "severity": "high", "source": "log-b", "detail": "timeout again"},
+            ])))
+        self.assertEqual(one["hypotheses"][0]["confidence"], many["hypotheses"][0]["confidence"])
+        self.assertEqual(many["hypotheses"][0]["evidence_sources"], [])
+        self.assertEqual(many["hypotheses"][0]["unverified_sources"], ["log-a", "log-b"])
+
     def test_confidence_is_explicitly_not_probability(self):
         result = evaluate(snapshot())
         self.assertFalse(result["analysis"]["confidence_is_probability"])
