@@ -9,7 +9,7 @@ from .policy import _decide_canonical
 
 
 def evaluate(snapshot: dict[str, Any]) -> dict[str, Any]:
-    """Run each deterministic stage once on the same in-memory observation."""
+    """Validate perception, then skip root-cause analysis only for clean PASS."""
     observation = perceive(snapshot)
     # A clean, recorded PASS has no root-cause question to answer. Keep
     # perception and safety checks, but skip unnecessary hypothesis ranking.
