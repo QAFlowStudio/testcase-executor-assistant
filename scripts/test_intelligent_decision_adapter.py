@@ -39,6 +39,30 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
         self.assertEqual(snapshot["operation_effect"], "unknown")
         self.assertEqual(evaluate(snapshot)["decision"]["action"], "RECONCILE")
 
+    def test_network_signal_allows_only_one_verified_safe_retry(self):
+        event = {
+            "case_id": "TC-001", "step": 1, "attempt": 1, "status": "FAIL",
+            "category": "tooling", "actual": "工具调用失败", "evidence": ["evidence/tool.log"],
+            "operation_effect": "not_applied",
+            "diagnostic_signals": [{
+                "category": "network", "severity": "high",
+                "source": "api-response-log", "detail": "连接中断且服务端确认未提交",
+            }],
+        }
+        first = build_snapshot(
+            manifest=self.manifest, events=[event], lifecycle_states=[],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=True, dependencies_ready=True)
+        self.assertEqual(evaluate(first)["decision"]["action"], "RETRY_ONCE")
+
+        second = build_snapshot(
+            manifest=self.manifest, events=[], lifecycle_states=[{
+                "case_id": "TC-001", "step": 1, "attempt": 2, "state": "RUNNING",
+            }],
+            case_id="TC-001", step=1, attempt=2,
+            authorization_valid=True, dependencies_ready=True)
+        self.assertEqual(evaluate(second)["decision"]["action"], "INVESTIGATE")
+
     def test_unknown_lifecycle_without_event_requires_reconciliation(self):
         lifecycle = {"case_id": "TC-001", "step": 1, "attempt": 1, "state": "OUTCOME_UNKNOWN"}
         snapshot = build_snapshot(
