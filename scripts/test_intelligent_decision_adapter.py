@@ -141,6 +141,42 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
         self.assertEqual(snapshot["signals"][1]["evidence"], [evidence_path])
         self.assertEqual(evaluate(snapshot)["decision"]["action"], "RETRY_ONCE")
 
+    def test_event_and_diagnostic_evidence_share_canonical_paths(self):
+        event = {
+            "case_id": "TC-001", "step": 1, "attempt": 1, "status": "FAIL",
+            "category": "network", "actual": "调用失败",
+            "evidence": ["evidence/request.log"], "operation_effect": "not_applied",
+            "diagnostic_signals": [{
+                "category": "network", "severity": "high", "source": "api-log",
+                "detail": "服务端确认未提交", "evidence": ["evidence/request.log"],
+            }],
+        }
+        snapshot = build_snapshot(
+            manifest=self.manifest, events=[event], lifecycle_states=[],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=True, dependencies_ready=True,
+            evidence_base=Path("/tmp/run"))
+        canonical = "/tmp/run/evidence/request.log"
+        self.assertEqual(snapshot["evidence"], [canonical])
+        self.assertEqual(snapshot["signals"][0]["evidence"], [canonical])
+        self.assertEqual(snapshot["signals"][1]["evidence"], [canonical])
+        self.assertEqual(evaluate(snapshot)["decision"]["action"], "RETRY_ONCE")
+
+    def test_duplicate_event_evidence_is_deduplicated_after_resolution(self):
+        event = {
+            "case_id": "TC-001", "step": 1, "attempt": 1, "status": "FAIL",
+            "category": "network", "actual": "调用失败",
+            "evidence": ["evidence/request.log", "evidence/request.log"],
+            "operation_effect": "not_applied",
+        }
+        snapshot = build_snapshot(
+            manifest=self.manifest, events=[event], lifecycle_states=[],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=True, dependencies_ready=True,
+            evidence_base=Path("/tmp/run"))
+        self.assertEqual(snapshot["evidence"], ["/tmp/run/evidence/request.log"])
+        self.assertEqual(snapshot["signals"][0]["evidence"], snapshot["evidence"])
+
     def test_block_event_matches_blocked_lifecycle(self):
         event = {
             "case_id": "TC-001", "step": 1, "attempt": 1, "status": "BLOCK",
