@@ -11,6 +11,13 @@ metadata:
 
 首次接入按 [项目熟悉与复用](references/project-onboarding.md) 建立必要的项目认识；有源码时只读核实架构、模块、入口、认证及数据依赖，无源码时依据授权文档与现场观察继续。已有项目地图和公共脚本先复用并检查适用版本；项目事实及运行数据留在项目中，不写入公共 skill。
 
+## Decision provenance and measurement
+
+- Production adapter runs must include a validated lifecycle ledger; an observation event alone never proves `OBSERVATION_RECORDED`.
+- Keep manual retests distinct from automated recovery retries. New event records may provide a validated non-negative `recovery_retry_count`; legacy records use the conservative attempt-based budget.
+- Competing root-cause hypotheses with similar evidence support require `HUMAN_REVIEW` before any recovery recommendation.
+- Run `python scripts/benchmark_intelligent_decision.py` to measure deterministic pipeline P50/P95 latency and input-size proxies. Its chars/4 token estimate is explicitly approximate; actual model calls/tokens require host-runtime usage metadata.
+
 ## 0. 执行前适配分析（每次新任务先做）
 
 读取用户目标、用例及可用材料，由 **AI Agent** 按 [执行适配分析](references/execution-suitability.md) 判断验证层、依赖与移交边界；框架只校验记录完整性，不用关键词或固定评分代替判断。先分析，再登录、请求接口、准备数据或执行写操作；必要时只做已授权、最小范围的只读能力核实。
