@@ -9,7 +9,7 @@
 - 新增纯 Python 决策规则引擎与合成回归测试；明确建议器不执行业务操作、不改写原用例、不改变 PASS/FAIL。
 - 新增智能决策设计文档，定义输入信号、证据缺口、置信度边界和后续学习路线。
 - 新增只读执行记录适配器：复用 manifest/assessment/events/lifecycle 校验，将指定 attempt 映射为感知输入，并把决策绑定到 plan_digest。
-- 新增适配器回归，覆盖产品失败保留、未知写入对账、授权/依赖 fail-closed、过期 attempt 与计划摘要冲突。
+- 新增适配器回归，覆盖产品失败保留、失败副作用未知时先对账、授权/依赖 fail-closed、过期 attempt、计划摘要冲突及事件/生命周期不一致。
 
 
 ### Fixed
