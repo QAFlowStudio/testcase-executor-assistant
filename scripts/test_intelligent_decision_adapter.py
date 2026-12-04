@@ -1,0 +1,79 @@
+"""Regression tests for mapping validated execution artifacts into decisions."""
+import unittest
+
+from intelligent_decision_adapter import build_snapshot
+from intelligent_decision import evaluate
+
+
+class IntelligentDecisionAdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.manifest = {
+            "run_id": "run-synthetic",
+            "cases": [{"id": "TC-001", "steps": [{"number": 1, "expected": "原始预期"}]}],
+        }
+
+    def test_product_failure_maps_to_human_review_and_preserves_verdict(self):
+        event = {
+            "case_id": "TC-001", "step": 1, "attempt": 1, "status": "FAIL",
+            "category": "product", "actual": "实际状态与原预期不符",
+            "evidence": ["evidence/actual.txt"], "operation_effect": "not_applicable",
+        }
+        snapshot = build_snapshot(
+            manifest=self.manifest, events=[event], lifecycle_states=[],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=True, dependencies_ready=True)
+        result = evaluate(snapshot)
+        self.assertEqual(result["decision"]["action"], "HUMAN_REVIEW")
+        self.assertEqual(result["observation"]["event_status"], "FAIL")
+        self.assertEqual(result["observation"]["evidence"], ["evidence/actual.txt"])
+
+    def test_unknown_lifecycle_without_event_requires_reconciliation(self):
+        lifecycle = {"case_id": "TC-001", "step": 1, "attempt": 1, "state": "OUTCOME_UNKNOWN"}
+        snapshot = build_snapshot(
+            manifest=self.manifest, events=[], lifecycle_states=[lifecycle],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=True, dependencies_ready=True)
+        result = evaluate(snapshot)
+        self.assertEqual(result["decision"]["action"], "RECONCILE")
+        self.assertEqual(result["observation"]["operation_effect"], "unknown")
+
+    def test_missing_authorization_is_fail_closed(self):
+        event = {"case_id": "TC-001", "step": 1, "attempt": 1, "status": "PASS",
+                 "actual": "已观察", "evidence": []}
+        snapshot = build_snapshot(
+            manifest=self.manifest, events=[event], lifecycle_states=[],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=False, dependencies_ready=True)
+        self.assertEqual(evaluate(snapshot)["decision"]["action"], "STOP")
+
+    def test_missing_dependencies_blocks(self):
+        event = {"case_id": "TC-001", "step": 1, "attempt": 1, "status": "PASS",
+                 "actual": "已观察", "evidence": []}
+        snapshot = build_snapshot(
+            manifest=self.manifest, events=[event], lifecycle_states=[],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=True, dependencies_ready=False)
+        self.assertEqual(evaluate(snapshot)["decision"]["action"], "BLOCK")
+
+    def test_rejects_stale_attempt_when_ledger_is_newer(self):
+        lifecycle = {"case_id": "TC-001", "step": 1, "attempt": 2, "state": "PENDING"}
+        with self.assertRaisesRegex(ValueError, "latest lifecycle attempt"):
+            build_snapshot(
+                manifest=self.manifest, events=[], lifecycle_states=[lifecycle],
+                case_id="TC-001", step=1, attempt=1,
+                authorization_valid=True, dependencies_ready=True)
+
+    def test_rejects_plan_digest_conflict(self):
+        event = {"case_id": "TC-001", "step": 1, "attempt": 1, "status": "PASS",
+                 "actual": "已观察", "evidence": [], "plan_digest": "event-plan"}
+        lifecycle = {"case_id": "TC-001", "step": 1, "attempt": 1,
+                     "state": "OBSERVATION_RECORDED", "plan_digest": "ledger-plan"}
+        with self.assertRaisesRegex(ValueError, "plan_digest mismatch"):
+            build_snapshot(
+                manifest=self.manifest, events=[event], lifecycle_states=[lifecycle],
+                case_id="TC-001", step=1, attempt=1,
+                authorization_valid=True, dependencies_ready=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
