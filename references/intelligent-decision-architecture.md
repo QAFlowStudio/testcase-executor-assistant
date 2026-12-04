@@ -8,6 +8,12 @@ When analysis reports `multiple_competing_hypotheses`, the policy selects `HUMAN
 
 Use `python scripts/benchmark_intelligent_decision.py` for a repeatable local latency and context-size baseline. It reports P50/P95 Python pipeline latency, input characters/bytes, and a clearly labelled chars/4 estimate. It does not measure actual model calls or tokens; those values must be injected from host-runtime usage metadata. Do not set hard performance gates until representative baseline runs are collected on controlled environments.
 
+## 决策质量验证矩阵
+
+`scripts/test_intelligent_decision_quality.py` 使用明确标注的合成策略场景验证决策契约，覆盖竞争根因、证据冲突、无证据瞬态信号、重复 artifact、独立来源、人工复测与自动恢复重试预算、未知写入结果、授权失败、环境阻塞和 PASS 生命周期。该矩阵验证的是策略边界，不是生产根因识别准确率；只有引入人工标注且可追溯的真实故障样本，才能报告 precision/recall、错误重试率或人工复核率。
+
+性能基准采用预热后的多规模负载（默认 1/8/32/128 个信号），分别报告 P50/P95、输入字符/字节和粗略 Token 代理。CI 结果仅作趋势观察，不在共享 runner 上设置未经校准的绝对性能门禁。比较版本时必须保持 Python 版本、runner、迭代数、预热次数和负载规模一致。
+
 ## 目标
 保持一个测试执行 Skill，将 Agent 编排、测试执行、证据记录、智能判断和恢复建议分开维护。分层是职责边界，不代表新增多个 Skill，也不意味着恢复动作已自动化。性能是架构约束：正常场景优先走短路径，复杂分析按需触发，不为“智能”默认增加全量扫描或多轮推理。
 
