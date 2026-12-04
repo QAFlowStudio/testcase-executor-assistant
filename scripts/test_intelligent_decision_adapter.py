@@ -187,5 +187,29 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
                 authorization_valid=True, dependencies_ready=True)
 
 
+    def test_strict_snapshot_requires_lifecycle_proof(self):
+        event = {"case_id": "TC-001", "step": 1, "attempt": 1, "status": "FAIL",
+                 "actual": "observed failure", "evidence": []}
+        with self.assertRaisesRegex(ValueError, "lifecycle ledger entry is required"):
+            build_snapshot(manifest=self.manifest, events=[event], lifecycle_states=[],
+                           case_id="TC-001", step=1, attempt=1,
+                           authorization_valid=True, dependencies_ready=True,
+                           require_lifecycle=True)
+
+    def test_manual_retest_can_be_distinguished_from_recovery_retry(self):
+        event = {"case_id": "TC-001", "step": 1, "attempt": 2, "status": "FAIL",
+                 "category": "tooling", "actual": "工具调用失败",
+                 "evidence": ["evidence/tool.log"], "operation_effect": "not_applied",
+                 "recovery_retry_count": 0,
+                 "diagnostic_signals": [{"category": "network", "severity": "high",
+                    "source": "api-response-log", "detail": "服务端确认未提交",
+                    "evidence": ["evidence/tool.log"]}]}
+        snapshot = build_snapshot(manifest=self.manifest, events=[event], lifecycle_states=[],
+                                  case_id="TC-001", step=1, attempt=2,
+                                  authorization_valid=True, dependencies_ready=True)
+        self.assertEqual(snapshot["retry_count"], 0)
+        self.assertEqual(evaluate(snapshot)["decision"]["action"], "RETRY_ONCE")
+
+
 if __name__ == "__main__":
     unittest.main()
