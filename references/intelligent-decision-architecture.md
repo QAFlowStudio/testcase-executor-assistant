@@ -1,5 +1,13 @@
 # 智能决策分层架构
 
+## Decision provenance, ambiguity, and measurement
+
+The production adapter requires a validated lifecycle ledger alongside the event journal. Event presence is not proof of `OBSERVATION_RECORDED`; missing lifecycle provenance fails closed. Manual retests should carry an explicit non-negative `recovery_retry_count` when known. For legacy records, attempt-based accounting remains conservative and may consume the retry budget even when an attempt was manual.
+
+When analysis reports `multiple_competing_hypotheses`, the policy selects `HUMAN_REVIEW` before considering network/tooling/locator retry paths. Shared artifacts do not become independent evidence merely because they are attributed to different sources.
+
+Use `python scripts/benchmark_intelligent_decision.py` for a repeatable local latency and context-size baseline. It reports P50/P95 Python pipeline latency, input characters/bytes, and a clearly labelled chars/4 estimate. It does not measure actual model calls or tokens; those values must be injected from host-runtime usage metadata. Do not set hard performance gates until representative baseline runs are collected on controlled environments.
+
 ## 目标
 保持一个测试执行 Skill，将 Agent 编排、测试执行、证据记录、智能判断和恢复建议分开维护。分层是职责边界，不代表新增多个 Skill，也不意味着恢复动作已自动化。性能是架构约束：正常场景优先走短路径，复杂分析按需触发，不为“智能”默认增加全量扫描或多轮推理。
 
