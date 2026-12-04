@@ -1,26 +1,16 @@
 """Decision policy: select the safest supported next action."""
 from __future__ import annotations
+
 from typing import Any
-from .contracts import SCHEMA_VERSION, ACTIONS, require as _require
+
 from .analysis import analyze
+from .contracts import SCHEMA_VERSION, require as _require
 from .perception import perceive
-def decide(observation: dict[str, Any], analysis: dict[str, Any]) -> dict[str, Any]:
-    """Choose a conservative next action; reject stale or caller-altered inputs."""
-    _require(isinstance(observation, dict), "observation must be an object")
-    _require(observation.get("schema_version") == SCHEMA_VERSION,
-             "unsupported observation; call perceive first")
-    # Re-run perception against the normalized payload. This catches malformed or
-    # hand-edited observations before any policy branch can consume them.
-    canonical_observation = perceive(observation)
-    _require(canonical_observation == observation,
-             "observation is not canonical; call perceive first")
-    # Analysis is deterministic and must be derived from this exact observation.
-    # Do not let stale, fabricated, or cross-attempt hypotheses steer the action.
-    expected_analysis = analyze(canonical_observation)
-    _require(isinstance(analysis, dict) and analysis == expected_analysis,
-             "analysis does not match the supplied observation; call analyze first")
-    observation = canonical_observation
-    categories = {item["category"] for item in expected_analysis["hypotheses"]}
+
+
+def _decide_canonical(observation: dict[str, Any], analysis: dict[str, Any]) -> dict[str, Any]:
+    """Apply policy to outputs produced by this package's trusted pipeline."""
+    categories = {item["category"] for item in analysis["hypotheses"]}
     hypotheses_by_category = {item["category"]: item for item in analysis["hypotheses"]}
     reasons: list[str] = []
     action = "INVESTIGATE"
@@ -86,3 +76,22 @@ def decide(observation: dict[str, Any], analysis: dict[str, Any]) -> dict[str, A
             ["按原计划执行下一步骤并保留观察记录"]
         ),
     }
+
+
+def decide(observation: dict[str, Any], analysis: dict[str, Any]) -> dict[str, Any]:
+    """Validate caller-supplied inputs before applying the decision policy.
+
+    The public entry point deliberately revalidates both objects. The package's
+    end-to-end pipeline uses the private canonical path after producing them,
+    avoiding duplicate perception and analysis without weakening public checks.
+    """
+    _require(isinstance(observation, dict), "observation must be an object")
+    _require(observation.get("schema_version") == SCHEMA_VERSION,
+             "unsupported observation; call perceive first")
+    canonical_observation = perceive(observation)
+    _require(canonical_observation == observation,
+             "observation is not canonical; call perceive first")
+    expected_analysis = analyze(canonical_observation)
+    _require(isinstance(analysis, dict) and analysis == expected_analysis,
+             "analysis does not match the supplied observation; call analyze first")
+    return _decide_canonical(canonical_observation, expected_analysis)
