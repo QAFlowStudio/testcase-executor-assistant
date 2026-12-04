@@ -164,6 +164,8 @@ class IntelligentDecisionTests(unittest.TestCase):
         ])))
         self.assertEqual(one["hypotheses"][0]["confidence"],
                          duplicated_attribution["hypotheses"][0]["confidence"])
+        self.assertEqual(duplicated_attribution["hypotheses"][0]["independent_evidence_sources"],
+                         ["source-a"])
 
     def test_distinct_artifacts_can_support_independent_sources(self):
         result = analyze(perceive(snapshot(signals=[
@@ -173,7 +175,14 @@ class IntelligentDecisionTests(unittest.TestCase):
              "detail": "service health failure", "evidence": ["evidence/b.log"]},
         ], evidence=["evidence/a.log", "evidence/b.log"])))
         self.assertEqual(result["hypotheses"][0]["evidence_sources"], ["source-a", "source-b"])
-        self.assertGreater(result["hypotheses"][0]["confidence"], 0.0)
+        self.assertEqual(result["hypotheses"][0]["independent_evidence_sources"],
+                         ["source-a", "source-b"])
+        self.assertGreater(
+            result["hypotheses"][0]["confidence"],
+            analyze(perceive(snapshot(signals=[{
+                "category": "network", "severity": "high", "source": "source-a",
+                "detail": "timeout", "evidence": ["evidence/a.log"],
+            }], evidence=["evidence/a.log"])))["hypotheses"][0]["confidence"])
 
     def test_decision_rejects_analysis_from_a_different_observation(self):
         observation = perceive(snapshot())
