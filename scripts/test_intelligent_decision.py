@@ -72,6 +72,54 @@ class IntelligentDecisionTests(unittest.TestCase):
         result = evaluate(snapshot(original_case_unchanged=False))
         self.assertEqual(result["decision"]["action"], "STOP")
 
+    def test_missing_dependency_confirmation_fails_closed(self):
+        value = snapshot()
+        value.pop("dependencies_ready")
+        result = evaluate(value)
+        self.assertFalse(result["observation"]["dependencies_ready"])
+        self.assertEqual(result["decision"]["action"], "BLOCK")
+
+    def test_failed_event_without_effect_classification_reconciles(self):
+        result = evaluate(snapshot(operation_effect=None))
+        self.assertEqual(result["observation"]["operation_effect"], "unknown")
+        self.assertEqual(result["decision"]["action"], "RECONCILE")
+
+    def test_pass_requires_terminal_observation_lifecycle(self):
+        with self.assertRaisesRegex(ValueError, "PASS/FAIL requires OBSERVATION_RECORDED"):
+            evaluate(snapshot(event_status="PASS", lifecycle_state="RUNNING"))
+
+    def test_blocked_lifecycle_cannot_continue(self):
+        result = evaluate(snapshot(
+            event_status=None, lifecycle_state="BLOCKED", dependencies_ready=True,
+            signals=[], operation_effect="not_applicable"))
+        self.assertEqual(result["decision"]["action"], "BLOCK")
+
+    def test_invalid_event_status_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "unsupported event_status"):
+            perceive(snapshot(event_status="SUCCESS"))
+
+    def test_signal_evidence_must_belong_to_observation(self):
+        with self.assertRaisesRegex(ValueError, "not present in the observation"):
+            perceive(snapshot(signals=[{
+                "category": "network", "severity": "high", "source": "s1",
+                "detail": "timeout", "evidence": ["evidence/not-in-run.log"],
+            }]))
+
+    def test_evidence_is_scoped_to_each_hypothesis(self):
+        observation = perceive(snapshot(
+            signals=[
+                {"category": "network", "severity": "high", "source": "network-log",
+                 "detail": "timeout", "evidence": ["evidence/request.log"]},
+                {"category": "environment", "severity": "medium", "source": "health-check",
+                 "detail": "service unavailable"},
+            ],
+            evidence=["evidence/request.log"]))
+        result = analyze(observation)
+        by_category = {item["category"]: item for item in result["hypotheses"]}
+        self.assertEqual(by_category["network"]["evidence"], ["evidence/request.log"])
+        self.assertEqual(by_category["environment"]["evidence"], [])
+        self.assertIn("environment 假设缺少直接关联的证据引用", result["evidence_gaps"])
+
     def test_invalid_signal_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "unsupported signal category"):
             perceive(snapshot(signals=[{"category": "made_up", "source": "x", "detail": "y"}]))
