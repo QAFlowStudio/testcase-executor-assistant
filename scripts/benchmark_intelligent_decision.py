@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Reproducible local benchmark for the deterministic decision pipeline.
+"""Repeatable workload matrix for the deterministic decision pipeline.
 
-Measures Python latency and input-size proxies only, not host-model calls or actual
-model tokens. Those require usage metadata from the host runtime.
+Measures Python-only latency and serialized-input proxies. It cannot observe
+host-model calls or actual model tokens; those require host-runtime usage data.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import sys
 import time
@@ -19,7 +20,7 @@ from intelligent_decision import evaluate
 
 def percentile(values: list[float], fraction: float) -> float:
     ordered = sorted(values)
-    index = max(0, min(len(ordered) - 1, int(round((len(ordered) - 1) * fraction))))
+    index = max(0, min(len(ordered) - 1, math.ceil(fraction * len(ordered)) - 1))
     return ordered[index]
 
 
@@ -52,9 +53,11 @@ def make_snapshot(signal_count: int, detail_chars: int) -> dict:
     }
 
 
-def run(iterations: int, signal_count: int, detail_chars: int) -> dict:
+def run_case(iterations: int, warmup: int, signal_count: int, detail_chars: int) -> dict:
     snapshot = make_snapshot(signal_count, detail_chars)
     serialized = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+    for _ in range(warmup):
+        evaluate(snapshot)
     samples_ms = []
     for _ in range(iterations):
         started = time.perf_counter()
@@ -62,6 +65,7 @@ def run(iterations: int, signal_count: int, detail_chars: int) -> dict:
         samples_ms.append((time.perf_counter() - started) * 1000)
     return {
         "iterations": iterations,
+        "warmup_iterations": warmup,
         "signal_count": signal_count,
         "detail_chars_per_signal": detail_chars,
         "input_chars": len(serialized),
@@ -84,14 +88,32 @@ def run(iterations: int, signal_count: int, detail_chars: int) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--iterations", type=int, default=500)
-    parser.add_argument("--signals", type=int, default=8)
+    parser.add_argument("--iterations", type=int, default=200)
+    parser.add_argument("--warmup", type=int, default=20)
+    parser.add_argument("--signal-sizes", default="1,8,32,128",
+                        help="comma-separated workload sizes, e.g. 1,8,32,128")
     parser.add_argument("--detail-chars", type=int, default=160)
     args = parser.parse_args()
-    if args.iterations < 1 or args.signals < 1 or args.detail_chars < 1:
-        parser.error("iterations, signals and detail-chars must be positive")
-    print(json.dumps(run(args.iterations, args.signals, args.detail_chars),
-                     ensure_ascii=False, indent=2))
+    try:
+        sizes = [int(value.strip()) for value in args.signal_sizes.split(",")]
+    except ValueError:
+        parser.error("signal-sizes must be comma-separated positive integers")
+    if (args.iterations < 1 or args.warmup < 0 or args.detail_chars < 1
+            or not sizes or any(size < 1 for size in sizes)):
+        parser.error("iterations/detail-chars/signal sizes must be positive; warmup cannot be negative")
+    results = [run_case(args.iterations, args.warmup, size, args.detail_chars) for size in sizes]
+    print(json.dumps({
+        "benchmark": "deterministic_decision_pipeline",
+        "runtime": "python",
+        "workload_count": len(results),
+        "workloads": results,
+        "limitations": [
+            "Python pipeline latency excludes browser, network, and model inference",
+            "chars/4 is only a rough input-size proxy, not actual tokenization",
+            "actual model calls/tokens require host-runtime usage metadata",
+            "CI timing is informational until a stable controlled-runner baseline exists",
+        ],
+    }, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
