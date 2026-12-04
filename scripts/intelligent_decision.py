@@ -62,6 +62,9 @@ def perceive(snapshot: dict[str, Any]) -> dict[str, Any]:
     operation_effect = snapshot.get("operation_effect", "not_applicable")
     _require(operation_effect in {"applied", "not_applied", "unknown", "not_applicable"},
              "unsupported operation_effect")
+    plan_digest = snapshot.get("plan_digest")
+    _require(plan_digest is None or isinstance(plan_digest, str) and plan_digest.strip(),
+             "plan_digest must be a non-empty string when supplied")
     retry_count = snapshot.get("retry_count", 0)
     _require(type(retry_count) is int and retry_count >= 0, "retry_count must be a non-negative integer")
 
@@ -69,6 +72,7 @@ def perceive(snapshot: dict[str, Any]) -> dict[str, Any]:
         "schema_version": SCHEMA_VERSION,
         "run_id": snapshot["run_id"], "case_id": snapshot["case_id"],
         "step": snapshot["step"], "attempt": snapshot["attempt"],
+        "plan_digest": plan_digest,
         "lifecycle_state": snapshot["lifecycle_state"],
         "event_status": snapshot.get("event_status"),
         "signals": signals, "evidence": list(dict.fromkeys(evidence)),
