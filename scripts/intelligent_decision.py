@@ -35,7 +35,7 @@ def perceive(snapshot: dict[str, Any]) -> dict[str, Any]:
     _require(isinstance(snapshot["case_id"], str) and snapshot["case_id"].strip(), "case_id must be non-empty")
     _require(type(snapshot["step"]) is int and snapshot["step"] > 0, "step must be a positive integer")
     _require(type(snapshot["attempt"]) is int and snapshot["attempt"] > 0, "attempt must be a positive integer")
-    _require(snapshot["lifecycle_state"] in {
+    _require(isinstance(snapshot["lifecycle_state"], str) and snapshot["lifecycle_state"] in {
         "PENDING", "RUNNING", "OUTCOME_UNKNOWN", "RECONCILING",
         "OBSERVATION_RECORDED", "BLOCKED", "NOT RUN",
     }, "unsupported lifecycle_state")
@@ -50,8 +50,10 @@ def perceive(snapshot: dict[str, Any]) -> dict[str, Any]:
         source = signal.get("source")
         detail = signal.get("detail")
         signal_evidence = signal.get("evidence", [])
-        _require(category in CATEGORIES, f"unsupported signal category: {category}")
-        _require(severity in SEVERITY_WEIGHT, f"unsupported severity: {severity}")
+        _require(isinstance(category, str) and category in CATEGORIES,
+                 f"unsupported signal category: {category}")
+        _require(isinstance(severity, str) and severity in SEVERITY_WEIGHT,
+                 f"unsupported severity: {severity}")
         _require(isinstance(source, str) and source.strip(), f"signals[{index}] requires source")
         _require(isinstance(detail, str) and detail.strip(), f"signals[{index}] requires detail")
         _require(isinstance(signal_evidence, list)
@@ -69,7 +71,8 @@ def perceive(snapshot: dict[str, Any]) -> dict[str, Any]:
         _require(set(signal["evidence"]).issubset(evidence_set),
                  f"signals[{index}] references evidence not present in the observation")
     event_status = snapshot.get("event_status")
-    _require(event_status in {None, "PASS", "FAIL", "BLOCK", "NOT RUN"},
+    _require(event_status is None or isinstance(event_status, str)
+             and event_status in {"PASS", "FAIL", "BLOCK", "NOT RUN"},
              "unsupported event_status")
     if event_status in {"PASS", "FAIL"}:
         _require(snapshot["lifecycle_state"] == "OBSERVATION_RECORDED",
@@ -84,7 +87,8 @@ def perceive(snapshot: dict[str, Any]) -> dict[str, Any]:
     operation_effect = snapshot.get("operation_effect")
     if operation_effect is None:
         operation_effect = "unknown" if event_status == "FAIL" else "not_applicable"
-    _require(operation_effect in {"applied", "not_applied", "unknown", "not_applicable"},
+    _require(isinstance(operation_effect, str)
+             and operation_effect in {"applied", "not_applied", "unknown", "not_applicable"},
              "unsupported operation_effect")
     plan_digest = snapshot.get("plan_digest")
     _require(plan_digest is None or isinstance(plan_digest, str) and plan_digest.strip(),
@@ -159,8 +163,10 @@ def analyze(observation: dict[str, Any]) -> dict[str, Any]:
 
 def decide(observation: dict[str, Any], analysis: dict[str, Any]) -> dict[str, Any]:
     """Choose a conservative next action; this function does not perform it."""
-    _require(analysis.get("schema_version") == SCHEMA_VERSION, "unsupported analysis")
+    _require(isinstance(analysis, dict) and analysis.get("schema_version") == SCHEMA_VERSION
+             and isinstance(analysis.get("hypotheses"), list), "unsupported analysis")
     categories = {item["category"] for item in analysis["hypotheses"]}
+    hypotheses_by_category = {item["category"]: item for item in analysis["hypotheses"]}
     reasons: list[str] = []
     action = "INVESTIGATE"
 
@@ -188,8 +194,11 @@ def decide(observation: dict[str, Any], analysis: dict[str, Any]) -> dict[str, A
         action = "HUMAN_REVIEW"
         reasons.append("有产品缺陷迹象；保留 FAIL 与证据，交由人工确认，不改写预期")
     elif categories.intersection({"network", "tooling", "ui_locator"}):
+        retry_categories = categories.intersection({"network", "tooling", "ui_locator"})
+        has_linked_evidence = any(hypotheses_by_category[item].get("evidence") for item in retry_categories)
         safe_effect = observation["operation_effect"] == "not_applied" or observation["idempotent"]
-        if observation["retry_count"] == 0 and safe_effect:
+        if (observation["event_status"] == "FAIL" and has_linked_evidence
+                and observation["retry_count"] == 0 and safe_effect):
             action = "RETRY_ONCE"
             reasons.append("存在可恢复的瞬态/定位问题，且已确认未产生副作用或操作幂等；仅建议一次受控重试")
         else:
