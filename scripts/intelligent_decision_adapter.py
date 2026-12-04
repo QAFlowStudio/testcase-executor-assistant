@@ -24,12 +24,18 @@ CATEGORY_MAP = {
     "dependency": "environment",
     "scope": "unknown",
 }
+OBSERVATION_KIND_MAP = {
+    "tooling": "tooling",
+    "data": "test_data",
+    "expectation": "assertion_ambiguity",
+    "presentation": "unknown",
+}
 
 
 def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
                    lifecycle_states: list[dict[str, Any]], case_id: str,
                    step: int, attempt: int, authorization_valid: bool,
-                   dependencies_ready: bool) -> dict[str, Any]:
+                   dependencies_ready: bool, evidence_base: Path | None = None) -> dict[str, Any]:
     """Build one decision input from already validated run artifacts."""
     case = next((item for item in manifest.get("cases", []) if item.get("id") == case_id), None)
     if (case is None or type(step) is not int or step < 1
@@ -72,6 +78,10 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
     signals = []
     if event:
         category = CATEGORY_MAP.get(event.get("category"), "unknown")
+        if category == "unknown":
+            observation = event.get("observation")
+            if isinstance(observation, dict):
+                category = OBSERVATION_KIND_MAP.get(observation.get("kind"), "unknown")
         # A missing category is deliberately unknown; the adapter does not infer a root cause
         # from free-form error text or from PASS/FAIL alone.
         signals.append({
@@ -87,7 +97,17 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
         for index, signal in enumerate(diagnostic_signals):
             if not isinstance(signal, dict):
                 raise ValueError(f"diagnostic_signals[{index}] must be an object")
-            signals.append(signal)
+            normalized_signal = dict(signal)
+            if "evidence" in normalized_signal:
+                if not isinstance(normalized_signal["evidence"], list):
+                    raise ValueError(f"diagnostic_signals[{index}].evidence must be an array")
+                if evidence_base is not None:
+                    normalized_signal["evidence"] = [
+                        str((Path(ref).resolve() if Path(ref).is_absolute()
+                             else (evidence_base / ref).resolve()))
+                        for ref in normalized_signal["evidence"]
+                    ]
+            signals.append(normalized_signal)
 
     operation_effect = (event or {}).get("operation_effect")
     if operation_effect is None:
@@ -135,7 +155,8 @@ def load_run_snapshot(*, manifest_path: str, case_id: str, step: int, attempt: i
     return build_snapshot(
         manifest=manifest, events=events, lifecycle_states=lifecycle_states,
         case_id=case_id, step=step, attempt=attempt,
-        authorization_valid=authorization_valid, dependencies_ready=dependencies_ready)
+        authorization_valid=authorization_valid, dependencies_ready=dependencies_ready,
+        evidence_base=events_file.parent if events_file else None)
 
 
 def main() -> None:
