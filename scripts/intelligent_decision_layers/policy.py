@@ -35,6 +35,9 @@ def _decide_canonical(observation: dict[str, Any], analysis: dict[str, Any]) -> 
     elif observation["lifecycle_state"] in {"BLOCKED", "NOT RUN"} or observation["event_status"] in {"BLOCK", "NOT RUN"}:
         action = "BLOCK"
         reasons.append("当前步骤处于阻塞或未执行状态，不得将其视为已完成")
+    elif analysis["diagnosis"] == "multiple_competing_hypotheses":
+        action = "HUMAN_REVIEW"
+        reasons.append("存在多个证据支持度接近的竞争根因；先由人工区分假设，禁止按单一根因触发恢复")
     elif observation["event_status"] == "FAIL" and "product_defect" in categories:
         action = "HUMAN_REVIEW"
         reasons.append("有产品缺陷迹象；保留 FAIL 与证据，交由人工确认，不改写预期")
