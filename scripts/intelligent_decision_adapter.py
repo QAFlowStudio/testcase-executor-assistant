@@ -32,8 +32,10 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
                    dependencies_ready: bool) -> dict[str, Any]:
     """Build one decision input from already validated run artifacts."""
     case = next((item for item in manifest.get("cases", []) if item.get("id") == case_id), None)
-    if case is None or type(step) is not int or not 1 <= step <= len(case.get("steps", [])):
-        raise ValueError("case_id/step is not present in the frozen manifest")
+    if (case is None or type(step) is not int or step < 1
+            or type(attempt) is not int or attempt < 1
+            or not 1 <= step <= len(case.get("steps", []))):
+        raise ValueError("case_id/step/attempt is not valid for the frozen manifest")
     matches = [item for item in events if (item.get("case_id"), item.get("step"),
                item.get("attempt")) == (case_id, step, attempt)]
     if len(matches) > 1:
@@ -42,6 +44,8 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
 
     lifecycle_matches = [item for item in lifecycle_states
                          if (item.get("case_id"), item.get("step")) == (case_id, step)]
+    if len(lifecycle_matches) > 1:
+        raise ValueError("Duplicate lifecycle state for case/step; validate the ledger")
     lifecycle = lifecycle_matches[0] if lifecycle_matches else None
     if lifecycle and lifecycle.get("attempt") != attempt:
         raise ValueError("Requested attempt is not the latest lifecycle attempt")
@@ -69,14 +73,20 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
             "source": "events.jsonl",
             "detail": event.get("actual") or event.get("reason") or f"Recorded status: {status}",
         })
-        for index, signal in enumerate(event.get("diagnostic_signals", [])):
+        diagnostic_signals = event.get("diagnostic_signals", [])
+        if not isinstance(diagnostic_signals, list):
+            raise ValueError("diagnostic_signals must be an array")
+        for index, signal in enumerate(diagnostic_signals):
             if not isinstance(signal, dict):
                 raise ValueError(f"diagnostic_signals[{index}] must be an object")
             signals.append(signal)
 
     operation_effect = (event or {}).get("operation_effect")
     if operation_effect is None:
-        operation_effect = "unknown" if state in {"OUTCOME_UNKNOWN", "RECONCILING"} else "not_applicable"
+        # A failed step may have performed a write even when its business verdict is FAIL.
+        # Require explicit side-effect classification before considering any recovery.
+        operation_effect = ("unknown" if status == "FAIL" or state in {"OUTCOME_UNKNOWN", "RECONCILING"}
+                            else "not_applicable")
     evidence = (event or {}).get("evidence", [])
     plan_digest = (event or {}).get("plan_digest") or (lifecycle or {}).get("plan_digest")
     return {
