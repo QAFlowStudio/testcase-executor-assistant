@@ -160,9 +160,9 @@ class IntelligentDecisionTests(unittest.TestCase):
                 "detail": "timeout", "evidence": ["evidence/shared.log"],
             }])))
         duplicated_attribution = analyze(perceive(snapshot(
-            evidence=["evidence/shared.log"], signals=[
+            evidence=["evidence/shared.log", "evidence/source-a-only.log"], signals=[
                 {"category": "network", "severity": "high", "source": "source-a",
-                 "detail": "timeout", "evidence": ["evidence/shared.log"]},
+                 "detail": "timeout", "evidence": ["evidence/shared.log", "evidence/source-a-only.log"]},
                 {"category": "network", "severity": "high", "source": "source-b",
                  "detail": "same timeout copied from same log", "evidence": ["evidence/shared.log"]},
             ])))
