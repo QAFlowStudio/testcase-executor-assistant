@@ -43,7 +43,7 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
     def test_network_signal_allows_only_one_verified_safe_retry(self):
         event = {
             "case_id": "TC-001", "step": 1, "attempt": 1, "status": "FAIL",
-            "category": "tooling", "actual": "工具调用失败", "evidence": ["evidence/tool.log"],
+            "category": "network", "actual": "工具调用失败", "evidence": ["evidence/tool.log"],
             "operation_effect": "not_applied",
             "diagnostic_signals": [{
                 "category": "network", "severity": "high",
@@ -126,7 +126,7 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
         evidence_path = "/tmp/run/evidence/request.log"
         event = {
             "case_id": "TC-001", "step": 1, "attempt": 1, "status": "FAIL",
-            "category": "tooling", "actual": "调用失败",
+            "category": "network", "actual": "调用失败",
             "evidence": [evidence_path], "operation_effect": "not_applied",
             "diagnostic_signals": [{
                 "category": "network", "severity": "high", "source": "api-log",
