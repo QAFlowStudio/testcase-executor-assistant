@@ -52,7 +52,7 @@ metadata:
 
 ## 智能决策：感知 → 分析 → 决策
 
-正式执行中的异常、失败和中断恢复，优先按 [智能决策层](references/intelligent-decision.md) 处理。该层只给出有证据的下一步建议，不替代 Agent 判断、原始用例、assessment、events 或生命周期台账。
+正式执行中的异常、失败和中断恢复，按 [智能决策分层架构](references/intelligent-decision-architecture.md) 协同处理，并以 [智能决策规则](references/intelligent-decision.md) 为准。保持单 Skill：本文件负责 Agent 编排；现有 UI/API 工具负责测试执行；运行记录层负责计划、事件、生命周期与证据校验；决策包负责感知、分析和策略；恢复层只生成可审阅建议，不自动执行。
 
 1. **感知**：以 run/case/step/attempt 为边界，读取当前生命周期、业务观察、页面/API/环境信号、证据引用、操作副作用状态、授权和依赖状态。先记录事实，不把超时直接解释为失败或未提交。
 2. **分析**：形成一个或多个根因假设，列明支持证据、来源独立性、置信度和缺失证据。证据不足或多个解释接近时明确保留未知，不强行归因。
@@ -115,7 +115,8 @@ python scripts/intelligent_decision_adapter.py --manifest work/manifest.json --a
 - [质量报告](references/quality-report.md)：完整用例展示、质量评估依据、HTML与pytest-html衔接。
 - [公共能力契约](references/capability-contract.md)：可选能力描述和通用查找/创建/验证入口；先复用项目已有实现。
 - [行为验证](references/behavior-validation.md)：隔离合成场景包、Codex/Claude独立评测及9.5/10验收门槛，区分工具验证与Agent实际判断。
-- [智能决策层](references/intelligent-decision.md)：感知输入、根因分析、证据置信度、安全决策及后续迭代路线。
+- [智能决策分层架构](references/intelligent-decision-architecture.md)：执行、证据、决策与恢复建议的职责边界。
+- [智能决策规则](references/intelligent-decision.md)：感知输入、根因分析、证据置信度、安全决策及后续迭代路线。
 - [接入与命令](references/case-intake.md)：源格式、assess/append/validate/report 与回填限制。
 - [API 执行](references/api-execution.md)：独立 API/组合验证的契约、认证和证据。
 - [Playwright UI](references/playwright-ui.md)、[数据准备](references/data-preparation.md)、[结果契约](references/results.md)：按实际执行层及阶段读取。

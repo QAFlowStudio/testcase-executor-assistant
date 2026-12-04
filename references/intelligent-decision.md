@@ -84,7 +84,20 @@
 
 决策入口会重新校验规范化 observation，并要求传入的 analysis 与该 observation 的确定性分析结果完全一致；跨 attempt 的旧分析、手工篡改的假设或不规范观察均拒绝进入策略分支。决策输出只是建议，不是操作授权。当前实现中的 `execute_automatically` 固定为 false。Agent 必须使用现有生命周期与事件记录流程执行获准动作，并对结果重新感知。PASS/FAIL 只能来自有效业务观察，决策结果不能更改业务结论。
 
-## 四、实现与使用
+## 四、分层实现与使用
+
+当前实现按 [智能决策分层架构](intelligent-decision-architecture.md) 组织。`scripts/intelligent_decision.py` 保留兼容入口；具体实现位于 `scripts/intelligent_decision_layers/` 的 perception、analysis、policy、pipeline 模块。`recovery.py` 只生成恢复建议，不执行任何业务动作；执行记录和证据校验仍由既有记录模块与适配器承担。
+
+旧调用 `from intelligent_decision import evaluate` 保持兼容；新代码可调用：
+
+```python
+from intelligent_decision_layers import evaluate
+from intelligent_decision_layers.recovery import build_recovery_plan
+result = evaluate(validated_snapshot)
+plan = build_recovery_plan(result)
+```
+
+## 五、实现与使用
 
 纯 Python 规则引擎位于 `scripts/intelligent_decision.py`；`scripts/intelligent_decision_adapter.py` 将现有的 manifest、assessment、events.jsonl 与 execution-state 台账接入决策层。适配器复用 `execution_records` 的来源、计划、事件和证据校验，不写入或修复任何运行记录；只读取指定的 case/step/attempt。
 
@@ -149,7 +162,7 @@ python scripts/intelligent_decision_adapter.py --manifest work/manifest.json --a
 python -m unittest discover -s scripts -p 'test_intelligent_decision*.py' -v
 ```
 
-## 五、迭代路线
+## 六、迭代路线
 
 - **阶段 1（实现已完成，回归待执行）**：固定输入/输出契约、可解释规则、保守决策和合成回归用例。
 - **阶段 2（适配器已落地，行为评测待完成）**：将已校验的事件和生命周期台账映射为统一信号；决策输出绑定 run/attempt/plan digest；通过合成测试验证映射和安全边界。仍需 Codex/Claude Code 行为场景验证 Agent 是否正确采集证据。
