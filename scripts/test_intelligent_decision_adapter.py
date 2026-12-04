@@ -73,6 +73,25 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
         self.assertEqual(snapshot["plan_digest"], "sealed-plan")
         self.assertEqual(evaluate(snapshot)["observation"]["plan_digest"], "sealed-plan")
 
+    def test_rejects_event_not_reconciled_in_lifecycle(self):
+        event = {"case_id": "TC-001", "step": 1, "attempt": 1, "status": "PASS",
+                 "actual": "已观察", "evidence": []}
+        lifecycle = {"case_id": "TC-001", "step": 1, "attempt": 1, "state": "RUNNING"}
+        with self.assertRaisesRegex(ValueError, "not reconciled"):
+            build_snapshot(
+                manifest=self.manifest, events=[event], lifecycle_states=[lifecycle],
+                case_id="TC-001", step=1, attempt=1,
+                authorization_valid=True, dependencies_ready=True)
+
+    def test_rejects_missing_event_for_recorded_lifecycle(self):
+        lifecycle = {"case_id": "TC-001", "step": 1, "attempt": 1,
+                     "state": "OBSERVATION_RECORDED"}
+        with self.assertRaisesRegex(ValueError, "matching validated event is missing"):
+            build_snapshot(
+                manifest=self.manifest, events=[], lifecycle_states=[lifecycle],
+                case_id="TC-001", step=1, attempt=1,
+                authorization_valid=True, dependencies_ready=True)
+
     def test_rejects_plan_digest_conflict(self):
         event = {"case_id": "TC-001", "step": 1, "attempt": 1, "status": "PASS",
                  "actual": "已观察", "evidence": [], "plan_digest": "event-plan"}
