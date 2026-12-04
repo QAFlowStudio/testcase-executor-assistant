@@ -49,17 +49,41 @@ def perceive(snapshot: dict[str, Any]) -> dict[str, Any]:
         severity = signal.get("severity", "medium")
         source = signal.get("source")
         detail = signal.get("detail")
+        signal_evidence = signal.get("evidence", [])
         _require(category in CATEGORIES, f"unsupported signal category: {category}")
         _require(severity in SEVERITY_WEIGHT, f"unsupported severity: {severity}")
         _require(isinstance(source, str) and source.strip(), f"signals[{index}] requires source")
         _require(isinstance(detail, str) and detail.strip(), f"signals[{index}] requires detail")
+        _require(isinstance(signal_evidence, list)
+                 and all(isinstance(ref, str) and ref.strip() for ref in signal_evidence),
+                 f"signals[{index}].evidence must be an array of non-empty references")
         signals.append({"category": category, "severity": severity,
-                        "source": source.strip(), "detail": detail.strip()})
+                        "source": source.strip(), "detail": detail.strip(),
+                        "evidence": list(dict.fromkeys(signal_evidence))})
 
     evidence = snapshot.get("evidence", [])
     _require(isinstance(evidence, list) and all(isinstance(x, str) and x.strip() for x in evidence),
              "evidence must be an array of non-empty references")
-    operation_effect = snapshot.get("operation_effect", "not_applicable")
+    evidence_set = set(evidence)
+    for index, signal in enumerate(signals):
+        _require(set(signal["evidence"]).issubset(evidence_set),
+                 f"signals[{index}] references evidence not present in the observation")
+    event_status = snapshot.get("event_status")
+    _require(event_status in {None, "PASS", "FAIL", "BLOCK", "NOT RUN"},
+             "unsupported event_status")
+    if event_status in {"PASS", "FAIL"}:
+        _require(snapshot["lifecycle_state"] == "OBSERVATION_RECORDED",
+                 "PASS/FAIL requires OBSERVATION_RECORDED lifecycle state")
+    if event_status == "BLOCK":
+        _require(snapshot["lifecycle_state"] in {"BLOCKED", "OBSERVATION_RECORDED"},
+                 "BLOCK event requires BLOCKED or OBSERVATION_RECORDED lifecycle state")
+    if event_status == "NOT RUN":
+        _require(snapshot["lifecycle_state"] in {"NOT RUN", "OBSERVATION_RECORDED"},
+                 "NOT RUN event requires NOT RUN or OBSERVATION_RECORDED lifecycle state")
+
+    operation_effect = snapshot.get("operation_effect")
+    if operation_effect is None:
+        operation_effect = "unknown" if event_status == "FAIL" else "not_applicable"
     _require(operation_effect in {"applied", "not_applied", "unknown", "not_applicable"},
              "unsupported operation_effect")
     plan_digest = snapshot.get("plan_digest")
@@ -74,13 +98,13 @@ def perceive(snapshot: dict[str, Any]) -> dict[str, Any]:
         "step": snapshot["step"], "attempt": snapshot["attempt"],
         "plan_digest": plan_digest,
         "lifecycle_state": snapshot["lifecycle_state"],
-        "event_status": snapshot.get("event_status"),
+        "event_status": event_status,
         "signals": signals, "evidence": list(dict.fromkeys(evidence)),
         "operation_effect": operation_effect,
         "idempotent": snapshot.get("idempotent") is True,
         "retry_count": retry_count,
         "authorization_valid": snapshot.get("authorization_valid") is True,
-        "dependencies_ready": snapshot.get("dependencies_ready") is not False,
+        "dependencies_ready": snapshot.get("dependencies_ready") is True,
         "original_case_unchanged": snapshot.get("original_case_unchanged") is True,
     }
 
@@ -100,16 +124,22 @@ def analyze(observation: dict[str, Any]) -> dict[str, Any]:
         # Confidence requires independent evidence sources; repeated messages from one
         # source cannot inflate it. This is an explainable heuristic, not ML probability.
         source_factor = min(1.0, 0.45 + 0.2 * (len(sources) - 1))
-        evidence_factor = min(1.0, 0.55 + 0.15 * (len(observation["evidence"]) > 0))
+        evidence_refs = sorted({ref for item in signals for ref in item["evidence"]})
+        evidence_factor = min(1.0, 0.55 + 0.15 * (len(evidence_refs) > 0))
         confidence = round(min(0.95, severity * source_factor * evidence_factor), 2)
         hypotheses.append({
             "category": category, "confidence": confidence,
             "evidence_sources": sources,
             "signals": [item["detail"] for item in signals],
-            "evidence": observation["evidence"],
+            "evidence": evidence_refs,
         })
     hypotheses.sort(key=lambda item: (-item["confidence"], item["category"]))
 
+    evidence_gaps = [
+        f"{category} 假设缺少直接关联的证据引用"
+        for category, signals in grouped.items()
+        if not any(signal["evidence"] for signal in signals)
+    ]
     if not hypotheses:
         diagnosis = "insufficient_evidence"
     elif len(hypotheses) > 1 and hypotheses[0]["confidence"] - hypotheses[1]["confidence"] < 0.15:
@@ -122,7 +152,7 @@ def analyze(observation: dict[str, Any]) -> dict[str, Any]:
         "diagnosis": diagnosis,
         "confidence_is_probability": False,
         "hypotheses": hypotheses,
-        "evidence_gaps": [] if hypotheses and observation["evidence"] else
+        "evidence_gaps": evidence_gaps if hypotheses else
                           ["需要补充可追溯证据，不能仅凭错误描述确定根因"],
     }
 
@@ -151,6 +181,9 @@ def decide(observation: dict[str, Any], analysis: dict[str, Any]) -> dict[str, A
     elif observation["event_status"] == "PASS":
         action = "CONTINUE"
         reasons.append("当前步骤已有有效 PASS 观察，可按原计划进入下一步骤")
+    elif observation["lifecycle_state"] in {"BLOCKED", "NOT RUN"} or observation["event_status"] in {"BLOCK", "NOT RUN"}:
+        action = "BLOCK"
+        reasons.append("当前步骤处于阻塞或未执行状态，不得将其视为已完成")
     elif observation["event_status"] == "FAIL" and "product_defect" in categories:
         action = "HUMAN_REVIEW"
         reasons.append("有产品缺陷迹象；保留 FAIL 与证据，交由人工确认，不改写预期")
