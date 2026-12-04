@@ -27,7 +27,9 @@ class IntelligentDecisionTests(unittest.TestCase):
         self.assertTrue(result["decision"]["preserve_business_verdict"])
 
     def test_unknown_write_must_reconcile_before_retry(self):
-        result = evaluate(snapshot(operation_effect="unknown", lifecycle_state="OUTCOME_UNKNOWN"))
+        result = evaluate(snapshot(
+            event_status=None, operation_effect="unknown",
+            lifecycle_state="OUTCOME_UNKNOWN"))
         self.assertEqual(result["decision"]["action"], "RECONCILE")
 
     def test_unknown_write_takes_priority_over_network_signal(self):
@@ -152,16 +154,18 @@ class IntelligentDecisionTests(unittest.TestCase):
         self.assertEqual(many["hypotheses"][0]["unverified_sources"], ["log-a", "log-b"])
 
     def test_same_artifact_cannot_be_counted_as_independent_sources(self):
-        one = analyze(perceive(snapshot(signals=[{
-            "category": "network", "severity": "high", "source": "source-a",
-            "detail": "timeout", "evidence": ["evidence/shared.log"],
-        }])))
-        duplicated_attribution = analyze(perceive(snapshot(signals=[
-            {"category": "network", "severity": "high", "source": "source-a",
-             "detail": "timeout", "evidence": ["evidence/shared.log"]},
-            {"category": "network", "severity": "high", "source": "source-b",
-             "detail": "same timeout copied from same log", "evidence": ["evidence/shared.log"]},
-        ])))
+        one = analyze(perceive(snapshot(
+            evidence=["evidence/shared.log"], signals=[{
+                "category": "network", "severity": "high", "source": "source-a",
+                "detail": "timeout", "evidence": ["evidence/shared.log"],
+            }])))
+        duplicated_attribution = analyze(perceive(snapshot(
+            evidence=["evidence/shared.log"], signals=[
+                {"category": "network", "severity": "high", "source": "source-a",
+                 "detail": "timeout", "evidence": ["evidence/shared.log"]},
+                {"category": "network", "severity": "high", "source": "source-b",
+                 "detail": "same timeout copied from same log", "evidence": ["evidence/shared.log"]},
+            ])))
         self.assertEqual(one["hypotheses"][0]["confidence"],
                          duplicated_attribution["hypotheses"][0]["confidence"])
         self.assertEqual(duplicated_attribution["hypotheses"][0]["independent_evidence_sources"],
