@@ -1,0 +1,139 @@
+"""Bridge validated execution records into the perception -> analysis -> decision pipeline.
+
+This module reads existing run artifacts; it never writes events or lifecycle state.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+import execution_records
+from execution_state import current_states
+from intelligent_decision import evaluate
+
+CATEGORY_MAP = {
+    "product": "product_defect",
+    "environment": "environment",
+    "data": "test_data",
+    "authentication": "authorization",
+    "authorization": "authorization",
+    "tooling": "tooling",
+    "requirement": "assertion_ambiguity",
+    "dependency": "environment",
+    "scope": "unknown",
+}
+
+
+def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
+                   lifecycle_states: list[dict[str, Any]], case_id: str,
+                   step: int, attempt: int, authorization_valid: bool,
+                   dependencies_ready: bool) -> dict[str, Any]:
+    """Build one decision input from already validated run artifacts."""
+    case = next((item for item in manifest.get("cases", []) if item.get("id") == case_id), None)
+    if case is None or type(step) is not int or not 1 <= step <= len(case.get("steps", [])):
+        raise ValueError("case_id/step is not present in the frozen manifest")
+    matches = [item for item in events if (item.get("case_id"), item.get("step"),
+               item.get("attempt")) == (case_id, step, attempt)]
+    if len(matches) > 1:
+        raise ValueError("Duplicate matching observation; preserve the journal and investigate")
+    event = matches[0] if matches else None
+
+    lifecycle_matches = [item for item in lifecycle_states
+                         if (item.get("case_id"), item.get("step")) == (case_id, step)]
+    lifecycle = lifecycle_matches[0] if lifecycle_matches else None
+    if lifecycle and lifecycle.get("attempt") != attempt:
+        raise ValueError("Requested attempt is not the latest lifecycle attempt")
+    if event is None and lifecycle is None:
+        raise ValueError("No validated event or lifecycle record exists for this attempt")
+    if event and lifecycle and lifecycle.get("attempt") != event.get("attempt"):
+        raise ValueError("Lifecycle/event attempt mismatch")
+    if event and lifecycle and lifecycle.get("plan_digest") and event.get("plan_digest") != lifecycle["plan_digest"]:
+        raise ValueError("Lifecycle/event plan_digest mismatch")
+
+    state = lifecycle.get("state") if lifecycle else "OBSERVATION_RECORDED"
+    status = event.get("status") if event else None
+    signals = []
+    if event:
+        category = CATEGORY_MAP.get(event.get("category"), "unknown")
+        # A missing category is deliberately unknown; the adapter does not infer a root cause
+        # from free-form error text or from PASS/FAIL alone.
+        signals.append({
+            "category": category,
+            "severity": "high" if status == "FAIL" else "medium",
+            "source": "events.jsonl",
+            "detail": event.get("actual") or event.get("reason") or f"Recorded status: {status}",
+        })
+        for index, signal in enumerate(event.get("diagnostic_signals", [])):
+            if not isinstance(signal, dict):
+                raise ValueError(f"diagnostic_signals[{index}] must be an object")
+            signals.append(signal)
+
+    operation_effect = (event or {}).get("operation_effect")
+    if operation_effect is None:
+        operation_effect = "unknown" if state in {"OUTCOME_UNKNOWN", "RECONCILING"} else "not_applicable"
+    evidence = (event or {}).get("evidence", [])
+    return {
+        "run_id": manifest["run_id"],
+        "case_id": case_id,
+        "step": step,
+        "attempt": attempt,
+        "lifecycle_state": state,
+        "event_status": status,
+        "signals": signals,
+        "evidence": evidence,
+        "operation_effect": operation_effect,
+        "idempotent": (event or {}).get("idempotent") is True,
+        "retry_count": attempt - 1,
+        "authorization_valid": authorization_valid is True,
+        "dependencies_ready": dependencies_ready is True,
+        # check_sources/load_assessment/load_events below validate the frozen source and plan.
+        "original_case_unchanged": True,
+    }
+
+
+def load_run_snapshot(*, manifest_path: str, case_id: str, step: int, attempt: int,
+                      events_path: str | None = None, lifecycle_path: str | None = None,
+                      assessment_path: str | None = None, authorization_valid: bool = False,
+                      dependencies_ready: bool = False) -> dict[str, Any]:
+    """Load and validate existing run artifacts before adapting them."""
+    manifest_file = Path(manifest_path).resolve()
+    manifest = execution_records.read_json(manifest_file)
+    execution_records.check_sources(manifest)
+    assessment = execution_records.load_assessment(
+        Path(assessment_path).resolve() if assessment_path else None, manifest)
+    events_file = Path(events_path).resolve() if events_path else None
+    events = execution_records.load_events(events_file, manifest, assessment)
+    lifecycle_states = []
+    if lifecycle_path:
+        lifecycle_states = current_states(Path(lifecycle_path).resolve(), manifest["run_id"])
+    return build_snapshot(
+        manifest=manifest, events=events, lifecycle_states=lifecycle_states,
+        case_id=case_id, step=step, attempt=attempt,
+        authorization_valid=authorization_valid, dependencies_ready=dependencies_ready)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", required=True)
+    parser.add_argument("--case-id", required=True)
+    parser.add_argument("--step", type=int, required=True)
+    parser.add_argument("--attempt", type=int, required=True)
+    parser.add_argument("--events")
+    parser.add_argument("--lifecycle")
+    parser.add_argument("--assessment")
+    parser.add_argument("--authorization-valid", action="store_true",
+                        help="Explicitly confirm the action remains within the authorized scope")
+    parser.add_argument("--dependencies-ready", action="store_true",
+                        help="Explicitly confirm required test data/environment dependencies are ready")
+    args = parser.parse_args()
+    snapshot = load_run_snapshot(
+        manifest_path=args.manifest, case_id=args.case_id, step=args.step, attempt=args.attempt,
+        events_path=args.events, lifecycle_path=args.lifecycle, assessment_path=args.assessment,
+        authorization_valid=args.authorization_valid, dependencies_ready=args.dependencies_ready)
+    print(json.dumps(evaluate(snapshot), ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
