@@ -74,11 +74,13 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
     if operation_effect is None:
         operation_effect = "unknown" if state in {"OUTCOME_UNKNOWN", "RECONCILING"} else "not_applicable"
     evidence = (event or {}).get("evidence", [])
+    plan_digest = (event or {}).get("plan_digest") or (lifecycle or {}).get("plan_digest")
     return {
         "run_id": manifest["run_id"],
         "case_id": case_id,
         "step": step,
         "attempt": attempt,
+        "plan_digest": plan_digest,
         "lifecycle_state": state,
         "event_status": status,
         "signals": signals,
