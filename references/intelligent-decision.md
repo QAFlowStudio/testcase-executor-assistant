@@ -45,7 +45,7 @@
 - **安全上下文**：授权是否有效、依赖是否就绪、原始用例是否保持不变。
 - **恢复上下文**：本步骤已尝试次数、操作是否明确幂等。
 
-信号分类：product_defect、test_data、environment、network、api_contract、ui_locator、assertion_ambiguity、tooling、authorization、unknown。感知阶段只陈述事实；“超时”是观察，不等同于“请求未成功”。
+信号分类：product_defect、test_data、environment、network、api_contract、ui_locator、assertion_ambiguity、tooling、authorization、unknown。每条信号可携带自己的 evidence 引用，且必须属于本次 observation 的证据集合；其他假设的证据不能给当前根因“加分”。感知阶段只陈述事实；“超时”是观察，不等同于“请求未成功”。
 
 ## 二、分析输出
 
@@ -55,7 +55,7 @@
 - hypotheses：类别、启发式置信度、证据来源、支持信号和证据引用。
 - evidence_gaps：仍需采集的证据。
 
-置信度是用于排序的可解释启发式分数，不是统计概率，也不能单独作为执行授权。相同来源重复出现不能冒充独立证据。多个解释接近时应保留歧义，不强行选一个根因。
+置信度是用于排序的可解释启发式分数，不是统计概率，也不能单独作为执行授权。证据强度按每个假设自身关联的证据引用计算；相同来源重复出现不能冒充独立证据。没有与网络/工具/UI 根因直接关联证据时，不允许建议重试。多个解释接近时应保留歧义，不强行选一个根因。
 
 建议优先采集的差异证据：
 
@@ -79,7 +79,7 @@
 | 数据或环境依赖不满足 | BLOCK | 补齐依赖后重新感知 |
 | 已观察到 PASS | CONTINUE | 按原计划继续，不扩大测试范围 |
 | 有产品缺陷证据 | HUMAN_REVIEW | 保留 FAIL，不自动修复或改预期 |
-| 瞬态/工具/UI 定位故障，副作用已确认未发生或操作明确幂等，且未重试 | RETRY_ONCE | 仅建议一次；重试后重新观察原预期 |
+| 瞬态/工具/UI 定位故障，事件明确为 FAIL，根因信号关联到本次证据，副作用已确认未发生或操作明确幂等，且未重试 | RETRY_ONCE | 仅建议一次；重试后重新观察原预期 |
 | 根因不明、断言模糊或证据不足 | INVESTIGATE / HUMAN_REVIEW | 继续取证，不做猜测性恢复 |
 
 决策输出只是建议，不是操作授权。当前实现中的 `execute_automatically` 固定为 false。Agent 必须使用现有生命周期与事件记录流程执行获准动作，并对结果重新感知。PASS/FAIL 只能来自有效业务观察，决策结果不能更改业务结论。
@@ -131,7 +131,7 @@ result = evaluate({
 }
 ```
 
-`operation_effect` 只接受 `applied / not_applied / unknown / not_applicable`；写操作的失败结果必须有核验依据，不能因超时就填写 `not_applied`。这些字段是本次事件的事实/证据描述，不是自动执行授权。
+`operation_effect` 只接受 `applied / not_applied / unknown / not_applicable`；写操作的失败结果必须有核验依据，不能因超时就填写 `not_applied`。直接调用规则引擎时，未明确提供依赖状态默认视为未就绪；FAIL 未明确提供副作用状态默认视为 unknown。PASS/FAIL 事件必须对应 OBSERVATION_RECORDED 生命周期；BLOCK/NOT RUN 必须与对应终态匹配。这些字段是本次事件的事实/证据描述，不是自动执行授权。
 
 从真实运行记录生成决策建议（需显式确认授权和依赖状态；未传入时默认 fail-closed）：
 
