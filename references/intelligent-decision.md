@@ -118,7 +118,7 @@ result = evaluate({
 运行回归：
 
 ```powershell
-python -m unittest scripts.test_intelligent_decision -v
+python -m unittest discover -s scripts -p 'test_intelligent_decision.py' -v
 ```
 
 ## 五、迭代路线
