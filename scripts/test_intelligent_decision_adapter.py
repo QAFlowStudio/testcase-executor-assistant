@@ -1,5 +1,6 @@
 """Regression tests for mapping validated execution artifacts into decisions."""
 import unittest
+from pathlib import Path
 
 from intelligent_decision_adapter import build_snapshot
 from intelligent_decision import evaluate
@@ -107,6 +108,38 @@ class IntelligentDecisionAdapterTests(unittest.TestCase):
             authorization_valid=True, dependencies_ready=True)
         self.assertEqual(snapshot["plan_digest"], "sealed-plan")
         self.assertEqual(evaluate(snapshot)["observation"]["plan_digest"], "sealed-plan")
+
+    def test_observation_kind_maps_to_supported_root_cause(self):
+        event = {
+            "case_id": "TC-001", "step": 1, "attempt": 1, "status": "FAIL",
+            "actual": "前置数据不存在", "evidence": ["C:/run/evidence/data.txt"],
+            "observation": {"id": "OBS-1", "kind": "data", "description": "数据缺失"},
+            "operation_effect": "not_applicable",
+        }
+        snapshot = build_snapshot(
+            manifest=self.manifest, events=[event], lifecycle_states=[],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=True, dependencies_ready=True)
+        self.assertEqual(snapshot["signals"][0]["category"], "test_data")
+
+    def test_diagnostic_evidence_is_resolved_from_journal_directory(self):
+        evidence_path = "/tmp/run/evidence/request.log"
+        event = {
+            "case_id": "TC-001", "step": 1, "attempt": 1, "status": "FAIL",
+            "category": "tooling", "actual": "调用失败",
+            "evidence": [evidence_path], "operation_effect": "not_applied",
+            "diagnostic_signals": [{
+                "category": "network", "severity": "high", "source": "api-log",
+                "detail": "服务端确认未提交", "evidence": ["evidence/request.log"],
+            }],
+        }
+        snapshot = build_snapshot(
+            manifest=self.manifest, events=[event], lifecycle_states=[],
+            case_id="TC-001", step=1, attempt=1,
+            authorization_valid=True, dependencies_ready=True,
+            evidence_base=Path("/tmp/run"))
+        self.assertEqual(snapshot["signals"][1]["evidence"], [evidence_path])
+        self.assertEqual(evaluate(snapshot)["decision"]["action"], "RETRY_ONCE")
 
     def test_block_event_matches_blocked_lifecycle(self):
         event = {
