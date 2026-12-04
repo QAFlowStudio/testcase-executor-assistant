@@ -151,6 +151,28 @@ class IntelligentDecisionTests(unittest.TestCase):
         self.assertEqual(many["hypotheses"][0]["evidence_sources"], [])
         self.assertEqual(many["hypotheses"][0]["unverified_sources"], ["log-a", "log-b"])
 
+    def test_decision_rejects_analysis_from_a_different_observation(self):
+        observation = perceive(snapshot())
+        stale_analysis = analyze(perceive(snapshot(
+            signals=[{"category": "product_defect", "severity": "high",
+                      "source": "ui", "detail": "different failure"}],
+            evidence=[])))
+        with self.assertRaisesRegex(ValueError, "analysis does not match"):
+            decide(observation, stale_analysis)
+
+    def test_decision_rejects_tampered_analysis(self):
+        observation = perceive(snapshot())
+        altered = analyze(observation)
+        altered["hypotheses"][0]["category"] = "product_defect"
+        with self.assertRaisesRegex(ValueError, "analysis does not match"):
+            decide(observation, altered)
+
+    def test_decision_rejects_noncanonical_observation(self):
+        observation = perceive(snapshot())
+        observation["authorization_valid"] = "yes"
+        with self.assertRaisesRegex(ValueError, "observation is not canonical"):
+            decide(observation, analyze(perceive(snapshot())))
+
     def test_confidence_is_explicitly_not_probability(self):
         result = evaluate(snapshot())
         self.assertFalse(result["analysis"]["confidence_is_probability"])
