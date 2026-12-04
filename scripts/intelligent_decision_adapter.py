@@ -64,17 +64,21 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
             or type(attempt) is not int or attempt < 1
             or not 1 <= step <= len(case.get("steps", []))):
         raise ValueError("case_id/step/attempt is not valid for the frozen manifest")
-    matches = [item for item in events if (item.get("case_id"), item.get("step"),
-               item.get("attempt")) == (case_id, step, attempt)]
-    if len(matches) > 1:
-        raise ValueError("Duplicate matching observation; preserve the journal and investigate")
-    event = matches[0] if matches else None
+    # Select the requested records in one pass without allocating two filtered
+    # lists. Duplicate detection remains fail-closed and does not depend on order.
+    event = None
+    for item in events:
+        if (item.get("case_id"), item.get("step"), item.get("attempt")) == (case_id, step, attempt):
+            if event is not None:
+                raise ValueError("Duplicate matching observation; preserve the journal and investigate")
+            event = item
 
-    lifecycle_matches = [item for item in lifecycle_states
-                         if (item.get("case_id"), item.get("step")) == (case_id, step)]
-    if len(lifecycle_matches) > 1:
-        raise ValueError("Duplicate lifecycle state for case/step; validate the ledger")
-    lifecycle = lifecycle_matches[0] if lifecycle_matches else None
+    lifecycle = None
+    for item in lifecycle_states:
+        if (item.get("case_id"), item.get("step")) == (case_id, step):
+            if lifecycle is not None:
+                raise ValueError("Duplicate lifecycle state for case/step; validate the ledger")
+            lifecycle = item
     if lifecycle and lifecycle.get("attempt") != attempt:
         raise ValueError("Requested attempt is not the latest lifecycle attempt")
     if require_lifecycle and lifecycle is None:
@@ -102,6 +106,20 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
     if state is None:
         # Compatibility for direct synthetic callers only; the file-loading path is strict.
         state = "OBSERVATION_RECORDED"
+    # Canonicalize event evidence once and reuse exactly the same references
+    # in the top-level evidence set and the event-derived signal. This prevents
+    # relative/absolute aliases from failing membership checks or being counted
+    # as separate artifacts when diagnostic signals refer to the same file.
+    raw_event_evidence = (event or {}).get("evidence", [])
+    if not isinstance(raw_event_evidence, list) or any(
+            not isinstance(ref, str) or not ref.strip() for ref in raw_event_evidence):
+        raise ValueError("event evidence must contain non-empty references")
+    event_evidence = [
+        _resolve_evidence_reference(ref, evidence_base) if evidence_base is not None else ref
+        for ref in raw_event_evidence
+    ]
+    event_evidence = list(dict.fromkeys(event_evidence))
+
     signals = []
     if event:
         raw_category = event.get("category")
@@ -115,7 +133,7 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
             "severity": "high" if status == "FAIL" else "medium",
             "source": "events.jsonl",
             "detail": event.get("actual") or event.get("reason") or f"Recorded status: {status}",
-            "evidence": event.get("evidence", []),
+            "evidence": event_evidence,
         })
         diagnostic_signals = event.get("diagnostic_signals", [])
         if not isinstance(diagnostic_signals, list):
@@ -141,7 +159,7 @@ def build_snapshot(*, manifest: dict[str, Any], events: list[dict[str, Any]],
         # Require explicit side-effect classification before considering any recovery.
         operation_effect = ("unknown" if status == "FAIL" or state in {"OUTCOME_UNKNOWN", "RECONCILING"}
                             else "not_applicable")
-    evidence = (event or {}).get("evidence", [])
+    evidence = event_evidence
     plan_digest = (event or {}).get("plan_digest") or (lifecycle or {}).get("plan_digest")
     return {
         "run_id": manifest["run_id"],
