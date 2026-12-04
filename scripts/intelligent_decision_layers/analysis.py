@@ -14,19 +14,20 @@ def analyze(observation: dict[str, Any]) -> dict[str, Any]:
     hypotheses = []
     for category, signals in grouped.items():
         source_evidence: dict[str, set[str]] = defaultdict(set)
+        evidence_owners: dict[str, set[str]] = defaultdict(set)
         for item in signals:
-            source_evidence[item["source"]].update(item["evidence"])
+            source = item["source"]
+            refs = item["evidence"]
+            source_evidence[source].update(refs)
+            for ref in refs:
+                evidence_owners[ref].add(source)
         sources = sorted(source for source, refs in source_evidence.items() if refs)
         unverified_sources = sorted(source for source, refs in source_evidence.items() if not refs)
         severity = max(SEVERITY_WEIGHT[item["severity"]] for item in signals)
-        evidence_refs = sorted({ref for item in signals for ref in item["evidence"]})
+        evidence_refs = sorted(evidence_owners)
         # A source is independent only when it contributes at least one artifact
         # not also attributed to another source in this hypothesis. Merely attaching
         # the same log/screenshot to several labels must not inflate confidence.
-        evidence_owners: dict[str, set[str]] = defaultdict(set)
-        for source, refs in source_evidence.items():
-            for ref in refs:
-                evidence_owners[ref].add(source)
         independent_sources = {
             source for source, refs in source_evidence.items()
             if any(evidence_owners[ref] == {source} for ref in refs)
