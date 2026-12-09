@@ -1,11 +1,15 @@
 <div align="center">
   <h1>Test Case Executor Assistant</h1>
+  <hr>
+  <h3>From Test Cases to Verified Execution</h3>
+  <p><strong>面向 AI Agent 的智能测试执行 Skill</strong></p>
+  <p>驱动 AI Agent 执行测试用例，交付可验证、可追溯的执行结果与证据。</p>
   <p>
     <img src="https://img.shields.io/badge/Skill-v1.4.0-2563EB" alt="Skill version 1.4.0">
     <img src="https://img.shields.io/badge/Agent-Codex%20%7C%20Claude%20Code-475569" alt="Codex and Claude Code">
     <img src="https://img.shields.io/badge/Execution-Web%20UI%20%7C%20API-0F766E" alt="Web UI and API">
   </p>
-  <p><strong>驱动 AI Agent 执行测试用例，交付可验证、可追溯的执行结果与证据</strong></p>
+  <p>不只是执行测试用例：从 <strong>项目理解 → 执行规划 → 数据准备 → 分层验证 → 结果分析 → 报告交付</strong>，形成完整的测试执行闭环。</p>
 </div>
 
 ---
