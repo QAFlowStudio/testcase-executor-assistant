@@ -80,17 +80,15 @@ git clone https://github.com/QAFlowStudio/testcase-executor-assistant.git (Join-
 
 ## 文档导航
 
-| 文档 | 内容 |
-|---|---|
-| [SKILL.md](SKILL.md) | 完整执行规范、流程和判定规则 |
-| [项目接入](references/project-onboarding.md) | 项目熟悉与能力复用 |
-| [执行适配](references/execution-suitability.md) | UI / API 验证方式选择 |
-| [数据准备](references/data-preparation.md) | 测试数据探索、创建与复用 |
-| [执行与结果契约](references/results.md) | 执行记录、检查项与证据规则 |
-| [执行生命周期](references/execution-lifecycle.md) | 状态管理、未知结果对账与续跑 |
-| [智能决策](references/intelligent-decision.md) | 感知、分析、决策与恢复建议 |
-| [质量报告](references/quality-report.md) | 报告结构与质量判断 |
-| [CHANGELOG](CHANGELOG.md) | 版本变更记录 |
+- [SKILL.md](SKILL.md)：完整执行规范、流程和判定规则。
+- [项目接入](references/project-onboarding.md)：项目熟悉与能力复用。
+- [执行适配](references/execution-suitability.md)：UI / API 验证方式选择。
+- [数据准备](references/data-preparation.md)：测试数据探索、创建与复用。
+- [执行与结果契约](references/results.md)：执行记录、检查项与证据规则。
+- [执行生命周期](references/execution-lifecycle.md)：状态管理、未知结果对账与续跑。
+- [智能决策](references/intelligent-decision.md)：感知、分析、决策与恢复建议。
+- [质量报告](references/quality-report.md)：报告结构与质量判断。
+- [CHANGELOG](CHANGELOG.md)：版本变更记录。
 
 ---
 
