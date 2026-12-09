@@ -1,12 +1,11 @@
 <div align="center">
   <h1>Test Case Executor Assistant</h1>
-  <p><strong>让 AI Agent 执行测试用例，并交付可验证的结果与证据</strong></p>
-  <p>面向 Codex 和 Claude Code 的智能测试执行 Skill</p>
   <p>
     <img src="https://img.shields.io/badge/Skill-v1.4.0-2563EB" alt="Skill version 1.4.0">
     <img src="https://img.shields.io/badge/Agent-Codex%20%7C%20Claude%20Code-475569" alt="Codex and Claude Code">
     <img src="https://img.shields.io/badge/Execution-Web%20UI%20%7C%20API-0F766E" alt="Web UI and API">
   </p>
+  <p><strong>驱动 AI Agent 执行测试用例，交付可验证、可追溯的执行结果与证据</strong></p>
 </div>
 
 ---
