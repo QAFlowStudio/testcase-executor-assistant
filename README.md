@@ -54,6 +54,29 @@ Test Case Executor Assistant 是一个面向 AI Agent 的测试用例执行 Skil
 - [Codex：Skill 执行规范与入口](SKILL.md)
 - [Claude Code：Skill 接入入口](.claude/skills/testcase-executor-assistant/SKILL.md)
 
+## 本地开发与回归检查
+
+需要运行仓库辅助工具或回归测试时，在仓库根目录执行：
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s scripts -p "test_*.py" -v
+```
+
+仅验证智能决策契约时，可运行：
+
+```bash
+python -m unittest scripts.test_intelligent_decision_quality -v
+```
+
+测量确定性决策流水线性能：
+
+```bash
+python scripts/benchmark_intelligent_decision.py --iterations 200 --warmup 20 --signal-sizes 1,8,32,128 --detail-chars 160 --output benchmark-results.json
+```
+
+回归测试和基准测量只验证仓库工具及 Python 决策流水线，不等同于 Codex / Claude Code 的真实 Agent 行为评测。双 Agent 评测须按 [行为验证规范](references/behavior-validation.md) 独立执行并保留证据。
+
 ## 输入与输出
 
 - **输入**：`.xlsx`、JSON、Markdown 等已有测试用例。
