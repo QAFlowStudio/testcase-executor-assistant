@@ -39,31 +39,12 @@ Test Case Executor Assistant 是一个面向 AI Agent 的测试用例执行 Skil
 - **安全处理异常**：写入结果未知时先对账，不盲目重试；恢复操作遵循副作用与幂等性约束。
 - **结果可追溯**：保留原始预期、实际观察、证据和执行历史，明确失败、阻塞及未测范围。
 
-## 快速开始
+## Agent 接入
 
-支持 **Codex** 和 **Claude Code**。安装后，将测试用例和待测项目交给 Agent，并说明执行目标即可。
+支持 **Codex** 和 **Claude Code**，由 AI Agent 按 Skill 规范完成项目理解、执行规划、测试执行与结果交付，无需人工逐步操作。
 
-### Codex
-
-```powershell
-$skillsDirectory = Join-Path $env:USERPROFILE '.codex\skills'
-git clone https://github.com/QAFlowStudio/testcase-executor-assistant.git (Join-Path $skillsDirectory 'testcase-executor-assistant')
-```
-
-调用示例：
-
-```text
-请使用 $testcase-executor-assistant 执行这份测试用例。
-先熟悉项目并制定执行计划，再按步骤执行、记录证据并生成测试报告。
-```
-
-### Claude Code
-
-将仓库放到 Claude Code 可访问的位置，并通过以下入口使用：
-
-`.claude/skills/testcase-executor-assistant/SKILL.md`
-
-该入口会引用仓库根目录的 `SKILL.md`，两种 Agent 共用同一套执行规范。
+- [Codex：Skill 执行规范与入口](SKILL.md)
+- [Claude Code：Skill 接入入口](.claude/skills/testcase-executor-assistant/SKILL.md)
 
 ## 输入与输出
 
