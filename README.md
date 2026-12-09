@@ -1,6 +1,5 @@
 <div align="center">
   <h1>Test Case Executor Assistant</h1>
-  <hr>
   <h3>From Test Cases to Verified Execution</h3>
   <p><strong>面向 AI Agent 的智能测试执行 Skill</strong></p>
   <p>驱动 AI Agent 执行测试用例，交付可验证、可追溯的执行结果与证据。</p>
