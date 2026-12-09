@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import platform
 import statistics
 import sys
 import time
@@ -94,6 +95,8 @@ def main() -> None:
     parser.add_argument("--signal-sizes", default="1,8,32,128",
                         help="comma-separated workload sizes, e.g. 1,8,32,128")
     parser.add_argument("--detail-chars", type=int, default=160)
+    parser.add_argument("--output", type=Path,
+                        help="optional path to persist the complete JSON result")
     args = parser.parse_args()
     try:
         sizes = [int(value.strip()) for value in args.signal_sizes.split(",")]
@@ -102,20 +105,35 @@ def main() -> None:
     if (args.iterations < 1 or args.warmup < 0 or args.detail_chars < 1
             or not sizes or any(size < 1 for size in sizes)):
         parser.error("iterations/detail-chars/signal sizes must be positive; warmup cannot be negative")
-    results = [run_case(args.iterations, args.warmup, size, args.detail_chars) for size in sizes]
-    results.insert(0, run_case(args.iterations, args.warmup, 0, args.detail_chars, clean_pass=True))
-    print(json.dumps({
+
+    result = {
+        "schema_version": 1,
         "benchmark": "deterministic_decision_pipeline",
-        "runtime": "python",
-        "workload_count": len(results),
-        "workloads": results,
+        "runtime": {
+            "python": sys.version.split()[0],
+            "implementation": platform.python_implementation(),
+            "platform": platform.platform(),
+            "machine": platform.machine(),
+        },
+        "workload_count": len(sizes) + 1,
+        "workloads": [
+            run_case(args.iterations, args.warmup, 0, args.detail_chars, clean_pass=True),
+            *[run_case(args.iterations, args.warmup, size, args.detail_chars)
+              for size in sizes],
+        ],
         "limitations": [
             "Python pipeline latency excludes browser, network, and model inference",
             "chars/4 is only a rough input-size proxy, not actual tokenization",
             "actual model calls/tokens require host-runtime usage metadata",
-            "CI timing is informational until a stable controlled-runner baseline exists",
+            "compare only like-for-like runner, Python, and workload configurations",
+            "CI timing is informational; hosted-runner variance prevents a hard latency gate",
         ],
-    }, ensure_ascii=False, indent=2))
+    }
+    rendered = json.dumps(result, ensure_ascii=False, indent=2)
+    print(rendered)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
