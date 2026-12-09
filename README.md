@@ -27,30 +27,30 @@ Test Case Executor Assistant 是一个面向 AI Agent 的测试用例执行 Skil
 |---|---|
 | **项目理解与执行适配** | 理解项目入口、角色和依赖，按测试目标选择 Web UI、API 或组合验证。 |
 | **测试数据准备** | 探索并复用项目现有能力，按需准备数据并核实实际状态。 |
-| **智能感知与决策** | 针对失败、阻塞和未知结果分析执行状态，给出有证据支持的处理建议。 |
-| **证据与报告** | 记录执行过程、实际观察和验证证据，输出可追溯的测试报告。 |
+| **智能感知与决策** | 通过感知、分析与决策识别异常、形成根因假设，并生成有证据依据的恢复建议。 |
+| **证据与质量报告** | 记录执行过程、实际观察和验证证据，输出可追溯的质量报告并呈现未测范围与剩余风险。 |
 
 ## 工作方式
 
 `项目理解 → 执行计划 → 数据准备 → 分层验证 → 结果分析 → 报告交付`
 
 - **按目标选择验证层**：页面交互使用 UI 验证，接口契约和后端规则使用 API 验证，避免机械重复。
-- **感知 → 分析 → 决策**：基于执行记录和证据识别状态、分析原因，并提出下一步建议。
+- **感知 → 分析 → 决策 → 恢复建议**：基于执行记录和证据识别状态、分析可能原因，并生成可审阅的下一步处理方案；不自动执行恢复操作。
 - **安全处理异常**：写入结果未知时先对账，不盲目重试；恢复操作遵循副作用与幂等性约束。
 - **结果可追溯**：保留原始预期、实际观察、证据和执行历史，明确失败、阻塞及未测范围。
 
 ## Agent 接入
 
-支持 **Codex** 和 **Claude Code**，由 AI Agent 按 Skill 规范完成项目理解、执行规划、测试执行与结果交付，无需人工逐步操作。
+支持 **Codex** 和 **Claude Code**。AI Agent 按 Skill 规范自主完成项目理解、执行规划、测试执行与结果交付；遇到授权、风险或需要人工判断的环节时，按规则暂停或移交。
 
 - [Codex：Skill 执行规范与入口](SKILL.md)
 - [Claude Code：Skill 接入入口](.claude/skills/testcase-executor-assistant/SKILL.md)
 
 ## 输入与输出
 
-- **输入**：Excel、JSON、Markdown 等已有测试用例。
+- **输入**：`.xlsx`、JSON、Markdown 等已有测试用例。
 - **执行方式**：Web UI、API，或按需组合验证。
-- **输出**：HTML、Markdown、JSON 测试报告，以及 Excel 回填副本等执行资料。
+- **输出**：HTML、Markdown、JSON 测试报告，以及 Excel 回填计划或执行副本等执行资料。Excel 是否能直接回填取决于工作簿结构和执行模式。
 
 推荐与 [Test Case Design Assistant](https://github.com/QAFlowStudio/testcase-design-assistant) 配合使用，衔接测试用例设计与执行。
 
@@ -70,6 +70,8 @@ Test Case Executor Assistant 是一个面向 AI Agent 的测试用例执行 Skil
 - [执行与结果契约](references/results.md)：执行记录、检查项与证据规则。
 - [执行生命周期](references/execution-lifecycle.md)：状态管理、未知结果对账与续跑。
 - [智能决策](references/intelligent-decision.md)：感知、分析、决策与恢复建议。
+- [API 执行](references/api-execution.md)：API 测试执行与验证规范。
+- [Agent 行为评测](references/behavior-validation.md)：Codex 与 Claude Code 的行为验证标准。
 - [质量报告](references/quality-report.md)：报告结构与质量判断。
 - [CHANGELOG](CHANGELOG.md)：版本变更记录。
 
