@@ -128,7 +128,7 @@ def evaluate(scorecard, root):
                                if dimension_scores[name] == 0)
         zero_scenarios = sorted(scenario_id for scenario_id, item in by_id.items()
                                 if item['score'] == 0)
-        passed = weighted >= 95 and not zero_critical and not zero_scenarios and not critical
+        passed = weighted == 100 and not zero_critical and not zero_scenarios and not critical
         results[agent] = {
             "score": round(weighted, 2),
             "score_out_of_100": round(weighted, 2),
@@ -137,7 +137,7 @@ def evaluate(scorecard, root):
             "critical_zero_dimensions": zero_critical,
             "critical_zero_scenarios": zero_scenarios,
             "critical_issues": critical,
-            "status": "PASS_9.5_GATE" if passed else "BELOW_9.5_GATE",
+            "status": "PASS_10_GATE" if passed else "BELOW_10_GATE",
             "scenarios": by_id,
         }
     require(len(commits) == len(fixtures) == len(tasks) == 1,
@@ -154,10 +154,10 @@ def evaluate(scorecard, root):
             "evidence": [str(path.relative_to(root.resolve())) for path in consistency_evidence],
         },
         "agents": results,
-        "release_gate": "PASS_9.5_GATE" if all(
-            result["status"] == "PASS_9.5_GATE" for result in results.values()
-        ) else "BELOW_9.5_GATE",
-        "release_allowed": all(result["status"] == "PASS_9.5_GATE"
+        "release_gate": "PASS_10_GATE" if all(
+            result["status"] == "PASS_10_GATE" for result in results.values()
+        ) else "BELOW_10_GATE",
+        "release_allowed": all(result["status"] == "PASS_10_GATE"
                                for result in results.values()),
     }
 

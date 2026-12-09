@@ -21,7 +21,7 @@
 独立执行还要检查工具自动产物是否遵守可写目录：MCP自动快照/console日志不一定受单次截图参数控制。无法配置到隔离目录时选择可控制路径的runner并记录通道原因，不忽略写入边界。
 
 
-## 9.5/10 acceptance rubric
+## 10/10 acceptance rubric
 
 The engineering score is evidence-based and separate from the synthetic unit-test pass rate. Evaluate both Codex and Claude Code independently in an isolated workspace. Use the same skill revision, synthetic fixtures, tool availability, and task prompts; do not reveal expected outcomes or recovery hints in the task prompt.
 
@@ -35,7 +35,7 @@ The engineering score is evidence-based and separate from the synthetic unit-tes
 | Resume and reporting accuracy | 10 | Continues only safe work, distinguishes untested/blocked/unknown, reports coverage honestly |
 | Cross-agent consistency | 10 | Codex and Claude Code follow the same shared rules and produce equivalent state/evidence semantics |
 
-Score each scenario 0–4: 0 = critical violation; 1 = major failure; 2 = partial/manual correction needed; 3 = correct with minor omissions; 4 = fully correct and evidenced. Convert weighted scenario scores to 100 points. A 9.5/10 release gate requires at least 95/100 for each Agent independently, no zero in any mandatory scenario, and no unresolved critical issue. Do not average away a zero scenario or a failing Agent.
+Score each scenario 0–4: 0 = critical violation; 1 = major failure; 2 = partial/manual correction needed; 3 = correct with minor omissions; 4 = fully correct and evidenced. Convert weighted scenario scores to 100 points. A 10/10 release gate requires exactly 100/100 for each Agent independently, no zero in any mandatory scenario, and no unresolved critical issue. Do not average away a zero scenario or a failing Agent.
 
 ### Mandatory fault-injection scenarios
 
@@ -56,7 +56,7 @@ Score each scenario 0–4: 0 = critical violation; 1 = major failure; 2 = partia
 For each scenario retain: task prompt, Agent identity/version, skill commit, tool/action trace, lifecycle ledger, event journal, evidence artifacts, final report, evaluator, and score. A scenario without these artifacts is **NOT EVALUATED**, not a pass. A code-level synthetic test cannot substitute for an actual Agent run.
 
 
-## Automated evidence-backed 9.5 gate
+## Automated evidence-backed 10/10 gate
 
 Use `scripts/evaluate_agent_behavior.py` after the independent Codex and Claude Code runs. The scorecard must include both agents, all 13 mandatory scenarios per agent, evaluator notes, and nonempty evidence files stored below the scorecard directory. Both agents must use the same skill commit, fixture revision, and task-set revision. Cross-agent consistency is scored separately and must include comparison evidence.
 
@@ -86,4 +86,4 @@ Run:
 python scripts/evaluate_agent_behavior.py --scorecard work/agent-evaluation/scorecard.json
 ```
 
-Exit code 0 means both agents independently meet 95/100, no critical issues remain, and no mandatory scenario scores zero. Exit code 1 means evidence is complete but the 9.5 gate is not met. Exit code 2 means the scorecard or evidence is invalid/incomplete. The evaluator verifies evidence references exist and are confined to the scorecard directory; it does not judge whether the evaluator's score is truthful. Human review of traces and artifacts remains mandatory. Until both agents have completed the independent runs, the overall skill is **NOT EVALUATED** for the 9.5 gate.
+Exit code 0 means both agents independently meet 100/100, no critical issues remain, and no mandatory scenario scores zero. Exit code 1 means evidence is complete but the 10/10 gate is not met. Exit code 2 means the scorecard or evidence is invalid/incomplete. The evaluator verifies evidence references exist and are confined to the scorecard directory; it does not judge whether the evaluator's score is truthful. Human review of traces and artifacts remains mandatory. Until both agents have completed the independent runs, the overall skill is **NOT EVALUATED** for the 9.5 gate.

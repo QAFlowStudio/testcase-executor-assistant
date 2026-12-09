@@ -11,6 +11,14 @@ metadata:
 
 首次接入按 [项目熟悉与复用](references/project-onboarding.md) 建立必要的项目认识；有源码时只读核实架构、模块、入口、认证及数据依赖，无源码时依据授权文档与现场观察继续。已有项目地图和公共脚本先复用并检查适用版本；项目事实及运行数据留在项目中，不写入公共 skill。
 
+## Decision provenance and measurement
+
+- Production adapter runs must include a validated lifecycle ledger; an observation event alone never proves `OBSERVATION_RECORDED`.
+- Keep manual retests distinct from automated recovery retries. New event records may provide a validated non-negative `recovery_retry_count`; legacy records use the conservative attempt-based budget.
+- Competing root-cause hypotheses with similar evidence support require `HUMAN_REVIEW` before any recovery recommendation.
+- Run `python scripts/benchmark_intelligent_decision.py` to measure deterministic pipeline P50/P95 latency and input-size proxies. Its chars/4 token estimate is explicitly approximate; actual model calls/tokens require host-runtime usage metadata.
+- Run `python -m unittest scripts.test_intelligent_decision_quality -v` for the synthetic decision-contract matrix. It checks policy boundaries; do not present it as real-world root-cause accuracy without a human-labelled incident dataset.
+
 ## 0. 执行前适配分析（每次新任务先做）
 
 读取用户目标、用例及可用材料，由 **AI Agent** 按 [执行适配分析](references/execution-suitability.md) 判断验证层、依赖与移交边界；框架只校验记录完整性，不用关键词或固定评分代替判断。先分析，再登录、请求接口、准备数据或执行写操作；必要时只做已授权、最小范围的只读能力核实。
@@ -48,6 +56,47 @@ metadata:
 - 写入结果未知时必须转为 `OUTCOME_UNKNOWN`，随后进入 `RECONCILING`。未经权威查询确认不得新建 attempt；只有 `confirmed_not_committed:` 或 `idempotent_retry:` 有依据时才允许从核实状态恢复执行。新 attempt 必须从 `PENDING` 开始，前一 attempt 必须已终结。
 - 记录文件原子写入不等于业务动作原子化。创建/更新请求结果未知时仍先查询实际状态，禁止盲目重试。
 - 前置数据创建必须先持久化 `creation_pending` 写前意图，再发业务写请求。请求超时后保留意图，续跑必须使用按场景别名/唯一键及意图ID精确定位的查询；禁止用无作用域列表或第一条结果恢复。唯一匹配对象经验证后转为 `verified`；零条或多条匹配均保持阻塞，不自动再次创建。创建返回对象但验证失败时保留实际 ID，标记 `verification_pending`。
+
+
+## 智能决策：感知 → 分析 → 决策
+
+仅在失败、阻塞、结果未知、执行中断、证据冲突或需要恢复判断时启动智能决策；普通步骤已按原始预期验证为 PASS 后，直接按原计划继续，不调用决策适配器、不追加模型分析，也不重复读取日志/截图。保持单 Skill：本文件负责 Agent 编排；现有 UI/API 工具负责测试执行；运行记录层负责计划、事件、生命周期与证据校验；决策包负责感知、分析和策略；恢复层只生成可审阅建议，不自动执行。
+
+1. **感知**：以 run/case/step/attempt 为边界，读取当前生命周期、业务观察、页面/API/环境信号、证据引用、操作副作用状态、授权和依赖状态。先记录事实，不把超时直接解释为失败或未提交。
+2. **分析**：形成一个或多个根因假设，列明支持证据、来源独立性、置信度和缺失证据。证据不足或多个解释接近时明确保留未知，不强行归因。
+3. **决策**：输出 CONTINUE、RECONCILE、RETRY_ONCE、BLOCK、INVESTIGATE、HUMAN_REVIEW 或 STOP，并解释依据及核验要求。决策建议不是执行授权。
+4. **闭环**：获准动作执行后重新感知，按原始预期记录实际观察；不得因恢复动作成功而把原 FAIL 改成 PASS。
+
+安全优先级：授权/用例完整性异常先 STOP；未知写入先 RECONCILE；数据/环境依赖不足先 BLOCK；有产品缺陷证据保留 FAIL 并人工复核；只有确认未产生副作用或明确幂等、且尚未重试时，才考虑一次受控重试。任何分支都不得改写原用例或放宽预期。
+
+### 性能与响应速度（硬性设计要求）
+
+- 默认采用快速路径：已校验事实直接进入确定性决策，不对每个正常步骤额外执行深度根因推理、全量日志扫描或重复截图/接口采集。
+- 感知、分析、决策各阶段只执行一次；优先复用当前 run/step 已采集且仍有效的证据。不得为缓存而跨 run、case、step 或 attempt 混用证据。
+- 仅在证据不足、多个根因假设竞争或高风险异常时扩大分析范围；先说明缺失证据，再按需深挖。不要将复杂分析默认施加到全部用例。
+- 只读且互不依赖的采集可并行；共享日志、生命周期台账、准备数据及业务写操作必须遵守单写入者、幂等和顺序约束。
+- 性能目标以同环境基准测量：纯 Python 决策流水线 P95 目标不超过 1 秒；启用决策带来的正常路径额外耗时目标不超过 5%。这些是待基准验证的工程目标，不得在没有实测数据时宣称达标。
+- 先以结构性检查防止重复阶段调用；基线稳定后再启用绝对耗时门禁。性能优化不得跳过证据归属、生命周期、授权、未知写入对账或原始用例校验。
+- 达到分析时间预算时停止扩大分析，输出已验证事实、当前安全决策和待补证据；不得因超时自动重试或降低安全等级。
+
+- Token 成本与延迟同为性能预算：正常路径不为每个步骤单独发起重复的深度推理；优先在一次紧凑上下文中完成当前步骤所需判断，相关只读观察可在不丢失 case/step/attempt 归属的前提下批量整理。
+- 上下文采用“必要事实 + 证据索引 + 有限原文片段”：先传状态、关键字段、失败摘要、证据路径/摘要及与当前假设直接相关的片段；仅在证据不足或结论冲突时按需展开原始日志、trace、DOM 或截图。不得把整份历史日志、整页 DOM、重复截图或完整历史对话默认塞入每轮上下文。
+- 同一 run 内可复用已验证的短摘要与证据索引，但每次引用必须保留来源、时间/attempt 和关联对象；状态变化、计划修订或 attempt 变化时重新核实，禁止复用过期结论。
+- 输出默认结构化且简洁：结论、关键依据、风险/缺口、下一步；不重复抄写输入、完整日志或规则全文。需要审计时提供可追溯引用，不以省 Token 为由省略必要证据。
+- 复杂分析按需升级：FAST 使用规则和最小上下文；STANDARD 只补充与异常直接相关的证据；DEEP 才读取更大范围材料或执行多轮假设比较。升级必须说明触发原因和新增证据价值；若没有新增证据，不重复调用模型。
+- 记录每次运行的模型调用次数、输入/输出 Token（平台可提供时使用实际值）、估算值标记、上下文大小、阶段耗时和分析级别。平台未提供实际 Token 时只能报告估算或不可观测，不得伪称精确统计。
+- Token 目标先以同一用例集建立基线，再对比正常场景平均 Token/用例、P95 Token/用例、模型调用次数及异常场景成本；目标是在保持原断言、证据质量和决策一致性的前提下持续降低成本。没有基线前不编造绝对 Token 上限或节省百分比。
+
+
+详细预算、测量口径和实现约束见 [智能决策分层架构](references/intelligent-decision-architecture.md)。
+
+异常或未决步骤需要结构化判断时，才使用 `scripts/intelligent_decision_adapter.py`，从已校验的 manifest、assessment、events.jsonl 和 execution-state 台账读取当前 run/case/step/attempt。不得对每个 PASS 步骤逐一调用。示例：
+
+```powershell
+python scripts/intelligent_decision_adapter.py --manifest work/manifest.json --assessment work/assessment.json --events work/events.jsonl --lifecycle work/execution-state.json --case-id TC-001 --step 1 --attempt 1 --authorization-valid --dependencies-ready
+```
+
+授权和依赖确认必须基于本次真实上下文显式提供；缺省时按不安全处理。失败事件若没有明确副作用分类，按 unknown 先对账；事件与生命周期尚未对齐或计划摘要冲突时停止决策。重试必须同时具备 FAIL 结论、该根因直接关联的证据，以及副作用未发生或明确幂等的依据；不得仅凭全局存在证据就重试。适配器只读，不修复或改写运行记录，也不执行建议动作。置信度是可解释启发式排序，不是概率。经验库、在线学习和专用模型训练尚未实现，不得宣称已经具备深度学习能力。
 
 ## 执行
 
@@ -94,7 +143,9 @@ metadata:
 - [项目熟悉与复用](references/project-onboarding.md)：首次理解项目、增量探索与公共层组织。
 - [质量报告](references/quality-report.md)：完整用例展示、质量评估依据、HTML与pytest-html衔接。
 - [公共能力契约](references/capability-contract.md)：可选能力描述和通用查找/创建/验证入口；先复用项目已有实现。
-- [行为验证](references/behavior-validation.md)：隔离合成场景包、Codex/Claude独立评测及9.5/10验收门槛，区分工具验证与Agent实际判断。
+- [行为验证](references/behavior-validation.md)：隔离合成场景包、Codex/Claude独立评测及10/10验收门槛，区分工具验证与Agent实际判断。
+- [智能决策分层架构](references/intelligent-decision-architecture.md)：执行、证据、决策与恢复建议的职责边界。
+- [智能决策规则](references/intelligent-decision.md)：感知输入、根因分析、证据置信度、安全决策及后续迭代路线。
 - [接入与命令](references/case-intake.md)：源格式、assess/append/validate/report 与回填限制。
 - [API 执行](references/api-execution.md)：独立 API/组合验证的契约、认证和证据。
 - [Playwright UI](references/playwright-ui.md)、[数据准备](references/data-preparation.md)、[结果契约](references/results.md)：按实际执行层及阶段读取。
