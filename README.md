@@ -88,7 +88,7 @@
 将仓库克隆到 Codex skills 目录：
 
 ```powershell
-$skillsDirectory = Join-Path $env:USERPROFILE '.codex\\skills'
+$skillsDirectory = Join-Path $env:USERPROFILE '.codex\skills'
 git clone https://github.com/QAFlowStudio/testcase-executor-assistant.git (Join-Path $skillsDirectory 'testcase-executor-assistant')
 ```
 
