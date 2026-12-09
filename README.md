@@ -2,7 +2,7 @@
   <h1>Test Case Executor Assistant</h1>
   <h3>From Test Cases to Verified Execution</h3>
   <p><strong>面向 AI Agent 的智能测试执行 Skill</strong></p>
-  <p>驱动 AI Agent 执行测试用例，交付可验证、可追溯的执行结果与证据。</p>
+  <p>让 AI Agent 执行测试用例，并交付可验证、可追溯的结果与证据。</p>
   <p>
     <img src="https://img.shields.io/badge/Skill-v1.4.0-2563EB" alt="Skill version 1.4.0">
     <img src="https://img.shields.io/badge/Agent-Codex%20%7C%20Claude%20Code-475569" alt="Codex and Claude Code">
@@ -43,28 +43,9 @@ Test Case Executor Assistant 是一个面向 AI Agent 的测试用例执行 Skil
 
 从已有测试用例和项目材料出发，由 AI Agent 完成执行适配、测试执行、异常分析与结果交付。遇到授权、风险或需要人工判断的环节时，按规则暂停或移交。
 
-```mermaid
-flowchart TD
-    A["测试输入<br/>已有用例 / 项目材料 / 执行目标"] --> B["执行前适配分析<br/>范围识别 · 授权核验 · 依赖评估"]
-    B --> C{"执行适配结论"}
-    C -->|可执行| D["项目理解与执行规划<br/>选择 Web UI / API / 组合验证"]
-    C -->|条件不足| E["BLOCK<br/>说明缺失条件与影响范围"]
-    C -->|不适合执行| F["REFER<br/>给出移交对象与验证建议"]
-    D --> G["测试数据准备<br/>探索、创建、验证并记录"]
-    G --> H["固定执行计划<br/>用例基线 · Manifest · Assessment"]
-    H --> I["执行原始测试用例<br/>按计划分层验证"]
-    I --> J["记录执行状态与证据<br/>生命周期 · 实际观察 · 证据引用"]
-    J --> K{"执行结果"}
-    K -->|PASS| L["继续后续用例"]
-    K -->|异常 / 未知 / 中断| M["智能决策<br/>感知 → 分析 → 决策"]
-    M --> N["处理建议<br/>继续 · 对账 · 阻塞 · 调查 · 人工复核 · 停止"]
-    N --> O["按授权处理并重新验证<br/>恢复建议不自动执行"]
-    O --> J
-    L --> P["质量评审与报告生成"]
-    E --> P
-    F --> P
-    P --> Q["交付执行结果与证据<br/>HTML / Markdown / JSON 报告<br/>Excel 回填计划或执行副本"]
-```
+<p align="center">
+  <img src="docs/images/execution-workflow.svg" alt="测试执行工作流程图" width="680">
+</p>
 
 ## Agent 接入
 
